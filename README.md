@@ -43,6 +43,19 @@ The board name in the top-left opens the board list: switch boards, or create,
 rename and delete one. The open board's id is in the URL (`#<id>`), so a link
 or a reload opens the same board.
 
+## Inboxes
+
+A board covers a topic. Two inboxes keep loose thoughts out of the way until
+you know where they go:
+
+- **The Inbox board** is built in, always first in the board list, and can't be
+  renamed or deleted. The round `+` at the bottom right (Alt+N) adds a note
+  to it from any board.
+- **Every board's inbox** (top-left, Alt+I) holds the board's notes that aren't
+  linked to anything yet; they stay off the canvas. Tap one to start a chain
+  from it in the bar, or press *Move…* to send it to another board's inbox.
+  Once it has a relation it joins the graph.
+
 ```sh
 npm test         # Vitest: domain, parser, layout, storage, API, store
 npm run typecheck
@@ -58,6 +71,8 @@ npm run typecheck
 | `↵` / `⌫` | note | edit / delete (asks again when relations go too) |
 | `/` `Esc` | anywhere | back to the bar |
 | `Alt+L` | anywhere | open questions and TODOs |
+| `Alt+I` | anywhere | the board's inbox |
+| `Alt+N` | anywhere | quick note to the Inbox |
 | `Alt+G` | anywhere | sketch pad |
 
 Drag to pan, scroll to zoom.
