@@ -63,7 +63,7 @@ Any note can link to a note on another board: open the note and choose
 from the other board shows up as a faded ghost card with its board's name;
 tap it to go there. A dotted line is a cross-board link.
 
-*Move to…* works on any note. Its relations don't get lost: they become
+*Move to…* works on any note, or on its whole graph (every note it is connected to on this board). Relations inside a moved graph stay relations. Relations to notes that stay behind don't get lost: they become
 cross-board links to the notes they pointed to, and its cross-board links go
 with it. A link that ends up within one board becomes a normal relation again.
 

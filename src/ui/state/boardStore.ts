@@ -11,7 +11,8 @@ import {
   emptyLinks,
   linksOfNote,
   linksOnBoard,
-  moveNote,
+  graphOf,
+  moveNotes,
   otherEnd,
   relationTypeById,
   removeCrossLink,
@@ -262,14 +263,16 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
 
   /**
    * Moves a note from the open board to another one. Its relations become
-   * cross-board links (see `moveNote`). Saved in an order that never loses
+   * cross-board links (see `moveNotes`). With `wholeGraph` the note's whole
+   * graph on this board goes along. Saved in an order that never loses
    * anything: the target, then the links, then this board. Returns how many
    * relations became cross-board links.
    */
-  async function moveNoteTo(id: NoteId, targetId: BoardId): Promise<number> {
+  async function moveNoteTo(id: NoteId, targetId: BoardId, wholeGraph = false): Promise<number> {
     if (!(await settle())) throw new DomainError('This board isn’t saved yet. Retry the save first.')
     const target = await repo.load(targetId)
-    const r = moveNote(board.value, target, id, links.value, ctx)
+    const ids = wholeGraph ? graphOf(board.value, id) : [id]
+    const r = moveNotes(board.value, target, ids, links.value, ctx)
     await repo.save(r.target)
     remember(r.target)
     touchSummary(r.target)

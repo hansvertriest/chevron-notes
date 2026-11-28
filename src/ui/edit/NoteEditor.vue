@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   DomainError,
+  graphOf,
   INBOX_ID,
   searchNotes,
   type Board,
@@ -118,8 +119,11 @@ function toggleLinking() {
   moving.value = false
 }
 
-/* ---------- moving a note to another board ---------- */
+/* ---------- moving a note, or its whole graph, to another board ---------- */
 const moving = ref(false)
+const wholeGraph = ref(false)
+/** How many notes the whole graph has, this note included. */
+const graphSize = computed(() => graphOf(store.board.value, props.noteId).length)
 const busy = ref(false)
 const targets = computed(() => {
   const others = store.boards.value.filter((b) => b.id !== store.board.value.id)
@@ -130,7 +134,7 @@ async function moveTo(id: string) {
   busy.value = true
   error.value = null
   try {
-    await store.moveNoteTo(props.noteId, id)
+    await store.moveNoteTo(props.noteId, id, wholeGraph.value && graphSize.value > 1)
     emit('close', true)
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -238,9 +242,14 @@ onMounted(() => {
     </div>
 
     <div v-if="moving" class="targets">
-      <span v-if="relations.length" class="none wide">
+      <div v-if="graphSize > 1" class="which wide" role="radiogroup" aria-label="What to move">
+        <label><input v-model="wholeGraph" type="radio" :value="false" /> Just this note</label>
+        <label><input v-model="wholeGraph" type="radio" :value="true" /> The whole graph ({{ graphSize }} notes)</label>
+      </div>
+      <span v-if="relations.length && !wholeGraph" class="none wide">
         Its {{ relations.length }} relation{{ relations.length > 1 ? 's' : '' }} here become{{ relations.length > 1 ? '' : 's' }} cross-board links.
       </span>
+      <span v-else-if="wholeGraph && graphSize > 1" class="none wide">The notes keep their relations; cross-board links go along.</span>
       <button v-for="b in targets" :key="b.id" type="button" :disabled="busy" @click="moveTo(b.id)">{{ b.name }}</button>
       <span v-if="!targets.length" class="none">No other boards yet.</span>
     </div>
@@ -308,6 +317,18 @@ onMounted(() => {
 }
 .wide {
   flex-basis: 100%;
+}
+.which {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.which label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  cursor: pointer;
 }
 .targets {
   display: flex;

@@ -235,4 +235,18 @@ describe('boardStore', () => {
     expect(repo.links.links).toEqual([])
     expect(store.board.value.id).toBe(topic)
   })
+
+  it('moves a note’s whole graph', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    await store.open(INBOX_ID)
+    store.addChain({ nodes: [{ kind: 'new', text: 'a' }, { kind: 'new', text: 'b' }], links: [{ typeId: 'blocked-by', canonical: true }] })
+    await store.whenSaved()
+    const a = store.board.value.notes.find((n) => n.text === 'a')!
+    expect(await store.moveNoteTo(a.id, topic, true)).toBe(0)
+    await store.whenSaved()
+    expect(repo.inbox?.notes).toEqual([])
+    expect(repo.stored.get(topic)?.relations).toHaveLength(1)
+    expect(repo.links.links).toEqual([])
+  })
 })
