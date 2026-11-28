@@ -54,6 +54,9 @@ export interface Relation {
   createdAt: string
 }
 
+/** The built-in Inbox board's fixed id; see `inbox.ts`. */
+export const INBOX_ID: BoardId = 'inbox'
+
 export const SCHEMA_VERSION = 3
 
 export interface Board {

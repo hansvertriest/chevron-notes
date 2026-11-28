@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { INBOX_ID } from '../src/domain/types.ts'
 import type { JsonFolder } from './jsonFolder.ts'
 
 /**
@@ -9,7 +10,7 @@ import type { JsonFolder } from './jsonFolder.ts'
  *   GET    /api/boards      → 200 [{ id, name, updatedAt }], most recent first
  *   GET    /api/boards/:id  → 200 board JSON, or 404
  *   PUT    /api/boards/:id  → 204 after the board is written (its `id` must match)
- *   DELETE /api/boards/:id  → 204, or 404
+ *   DELETE /api/boards/:id  → 204, or 404; 409 for the built-in Inbox board
  *   GET    /api/todos       → 200 [{ boardId, boardName, noteId, text, estimate?, createdAt }],
  *                             every note with the `todo` label on any board
  *   GET    /api/days        → 200 ['YYYY-MM-DD', …], newest first
@@ -116,6 +117,7 @@ async function document(
   }
 
   if (req.method === 'DELETE' && deletable) {
+    if (id === INBOX_ID) return send(res, 409, { error: 'The Inbox can’t be deleted' })
     if (!(await folder.remove(id))) return send(res, 404, { error: `No such ${what}` })
     res.writeHead(204)
     return res.end()
