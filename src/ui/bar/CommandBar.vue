@@ -70,7 +70,7 @@ watch(chain, (c) => {
 /** Errors wait until the chain looks finished, so typing ` -improves> ` doesn't flash red. */
 const shownMessage = computed(() => {
   if (message.value) return message.value
-  if (/\s-[a-z0-9_-]*>?\s*$/i.test(value.value)) return null
+  if (/\s\/?-[a-z0-9_-]*>?\s*$/i.test(value.value)) return null
   return chain.value.errors[0] ?? null
 })
 

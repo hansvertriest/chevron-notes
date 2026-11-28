@@ -11,6 +11,8 @@ Performance issue -improved-by> raising max_connections limit
 
 - `@` links an existing note; text that matches a note exactly reuses it.
 - ` -name> ` is a relation and needs a space before the `-`. ` -> ` is a plain link.
+- A `/` before the arrow fans out: `A /-> B /-blocks> C` links both `B` and `C`
+  to `A`, the note before the first `/` in a row.
 - Relations are pairs (`blocked-by` / `blocks`). They are stored and shown in
   the pair's canonical direction. An unknown name asks you to define it.
 

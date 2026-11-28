@@ -98,9 +98,11 @@ export interface ChainLink {
   typeId: RelationTypeId
   /** False when the inverse name was typed: the link is stored the other way round. */
   canonical: boolean
+  /** Index of the node the link starts at, when it isn't the previous node. */
+  from?: number
 }
 
-/** `nodes[i] -links[i]-> nodes[i + 1]`, so there is one link fewer than nodes. */
+/** `nodes[links[i].from ?? i] -links[i]-> nodes[i + 1]`, so there is one link fewer than nodes. */
 export interface ChainPlan {
   nodes: ChainNode[]
   links: ChainLink[]
@@ -151,7 +153,7 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
 
   plan.links.forEach((link, i) => {
     if (!relationTypeById(board, link.typeId)) throw new DomainError('Unknown relation type.')
-    const a = ids[i]!
+    const a = ids[link.from ?? i]!
     const b = ids[i + 1]!
     if (a === b) throw new DomainError('A note can’t relate to itself.')
     const [from, to] = link.canonical ? [a, b] : [b, a]

@@ -118,6 +118,24 @@ describe('resolveChain', () => {
     expect(resolveChain(board, '   ').plan).toBeNull()
   })
 
+  it('fans out from the note before the first /', () => {
+    const empty = createBoard(testContext())
+    const r = resolveChain(empty, 'x -> a /-> b /-improves> c -> d')
+    expect(r.plan?.links).toEqual([
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+      { typeId: 'improved-by', canonical: false, from: 1 },
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+    ])
+    const { board: next } = applyChain(empty, r.plan!, testContext())
+    const text = (id: string) => next.notes.find((n) => n.id === id)!.text
+    expect(next.relations.map((rel) => `${text(rel.from)}>${text(rel.to)}`)).toEqual(['x>a', 'a>b', 'c>a', 'c>d'])
+  })
+
+  it('refuses a fan back to its own note', () => {
+    expect(resolveChain(board, 'a /-> b /-> A').errors).toEqual(['A note can’t relate to itself.'])
+  })
+
   it('builds a plan the model accepts', () => {
     const r = resolveChain(board, 'x -> y -> X')
     const applied = applyChain(board, r.plan!, testContext())
@@ -130,8 +148,9 @@ describe('completionContext', () => {
   const board = boardWith('raising max_connections limit')
 
   it('asks for a relation after a space and a dash', () => {
-    expect(completionContext(board, 'a -bl')).toEqual({ kind: 'relation', query: 'bl', start: 1 })
-    expect(completionContext(board, 'a -')).toEqual({ kind: 'relation', query: '', start: 1 })
+    expect(completionContext(board, 'a -bl')).toEqual({ kind: 'relation', query: 'bl', start: 2 })
+    expect(completionContext(board, 'a -')).toEqual({ kind: 'relation', query: '', start: 2 })
+    expect(completionContext(board, 'a /-bl')).toEqual({ kind: 'relation', query: 'bl', start: 3 })
     expect(completionContext(board, 'a-bl')).toBeNull()
   })
 
@@ -166,6 +185,7 @@ describe('relationOptions', () => {
   it('inserts picks into the input', () => {
     const [blocked] = relationOptions(relationTypes, 'bl')
     const input = 'a -bl b'
-    expect(applyPick(input, 5, 1, relationInsert(blocked!))).toEqual({ value: 'a -blocked-by> b', cursor: 15 })
+    expect(applyPick(input, 5, 2, relationInsert(blocked!))).toEqual({ value: 'a -blocked-by> b', cursor: 15 })
+    expect(applyPick('a /-bl b', 6, 3, relationInsert(blocked!))).toEqual({ value: 'a /-blocked-by> b', cursor: 16 })
   })
 })

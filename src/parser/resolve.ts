@@ -101,10 +101,15 @@ export function resolveChain(board: Board, input: string): ResolvedChain {
         : 'A relation needs a note on both sides.',
     )
   }
+  let fanFrom: number | null = null
+  const sources = relations.map((r, i) => {
+    fanFrom = r.fan ? (fanFrom ?? i) : null
+    return fanFrom ?? i
+  })
   const identity = (n: ResolvedNode) => n.noteId ?? `new:${n.text.toLowerCase()}`
-  const selfLink = nodes.some((n, i) => {
-    const next = nodes[i + 1]
-    return next && n.status !== 'empty' && identity(n) === identity(next)
+  const selfLink = sources.some((from, i) => {
+    const n = nodes[from]!
+    return n.status !== 'empty' && identity(n) === identity(nodes[i + 1]!)
   })
   if (selfLink) errors.push('A note can’t relate to itself.')
 
@@ -120,7 +125,11 @@ export function resolveChain(board: Board, input: string): ResolvedChain {
               ? { kind: 'existing', id: n.noteId, question: n.question }
               : { kind: 'new', text: n.text, question: n.question },
           ),
-          links: relations.map((r) => ({ typeId: r.type!.id, canonical: r.canonical! })),
+          links: relations.map((r, i) => ({
+            typeId: r.type!.id,
+            canonical: r.canonical!,
+            ...(sources[i] !== i ? { from: sources[i] } : {}),
+          })),
         }
 
   return {
