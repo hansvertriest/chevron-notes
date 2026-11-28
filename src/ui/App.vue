@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import type { ChainResult, NoteId, RelationId, TodoRef } from '../domain'
+import { isInbox, looseNotes, type ChainResult, type NoteId, type RelationId, type TodoRef } from '../domain'
 import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, type Point, type Size } from '../layout'
 import type { BoardRepository, DayRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
 import BoardCanvas from './canvas/BoardCanvas.vue'
 import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
+import BoardInbox from './chrome/BoardInbox.vue'
 import BoardOverlay from './chrome/BoardOverlay.vue'
 import BoardSwitcher from './chrome/BoardSwitcher.vue'
 import DayNotices from './chrome/DayNotices.vue'
@@ -18,6 +19,7 @@ import ToneLegend from './chrome/ToneLegend.vue'
 import ViewSwitch, { type View } from './chrome/ViewSwitch.vue'
 import DayView from './day/DayView.vue'
 import Sketch from './chrome/Sketch.vue'
+import QuickCapture from './chrome/QuickCapture.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
@@ -43,8 +45,10 @@ runReminders(reminders)
 const board = store.board
 
 /* ---------- layout and camera ---------- */
+// Notes without a relation are in the board's inbox (`BoardInbox`), not on the canvas.
+const loose = computed(() => new Set(looseNotes(board.value).map((n) => n.id)))
 const graph = computed(() => ({
-  nodes: board.value.notes.map((n) => n.id),
+  nodes: board.value.notes.filter((n) => !loose.value.has(n.id)).map((n) => n.id),
   edges: board.value.relations.map((r) => {
     const type = board.value.relationTypes.find((t) => t.id === r.typeId)
     // Plain links have no label; the layout keeps room for every other label.
@@ -159,6 +163,7 @@ function onSwitched() {
   fresh.value = new Set()
   highlighted.value = new Set()
   peeked.value = null
+  trayOpen.value = isInbox(board.value)
   if (hasFinePointer()) bar.value?.focus()
 }
 
@@ -228,6 +233,19 @@ const editorAnchor = computed<Point | null>(() => {
     : null
 })
 
+/* ---------- inboxes ---------- */
+// The board's inbox starts open on the Inbox board, where it holds everything.
+const trayOpen = ref(false)
+const capturing = ref(false)
+watch(store.loadState, (state, before) => {
+  if (state === 'ready' && before === 'loading') trayOpen.value = isInbox(board.value)
+})
+
+function linkFromTray(text: string) {
+  if (!hasFinePointer()) trayOpen.value = false
+  bar.value?.startFrom(text)
+}
+
 /* ---------- corner panels ---------- */
 type Corner = 'sketch' | 'labels'
 const corner = ref<Corner | null>(null)
@@ -239,6 +257,7 @@ function toggleCorner(panel: Corner) {
 }
 
 function showNote(id: NoteId) {
+  if (loose.value.has(id)) return void (trayOpen.value = true)
   const p = target.value[id]
   if (p) cam.animateTo(cam.centring(p), 420)
   openNote(id, false)
@@ -261,6 +280,12 @@ function onGlobalKey(e: KeyboardEvent) {
       reviewOpen.value = false
       return
     }
+  }
+  if (e.altKey && view.value === 'canvas' && (e.code === 'KeyI' || e.code === 'KeyN')) {
+    e.preventDefault()
+    if (e.code === 'KeyI') trayOpen.value = !trayOpen.value
+    else capturing.value = !capturing.value
+    return
   }
   const panel = e.altKey && view.value === 'canvas' ? CORNER_KEYS[e.code] : undefined
   if (panel) {
@@ -317,7 +342,7 @@ onBeforeUnmount(() => {
     <template v-if="view === 'canvas'">
       <BoardOverlay
         :load="store.loadState.value"
-        :empty="board.notes.length === 0"
+        :empty="board.notes.length === 0 && !isInbox(board)"
         :error="store.loadError.value"
       />
       <BoardSwitcher @switched="onSwitched" />
@@ -325,6 +350,13 @@ onBeforeUnmount(() => {
       <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
       <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
       <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
+      <BoardInbox
+        v-if="store.loadState.value === 'ready'"
+        :open="trayOpen"
+        @toggle="trayOpen = !trayOpen"
+        @link="linkFromTray"
+      />
+      <QuickCapture :open="capturing" @toggle="capturing = !capturing" />
 
       <NoteEditor
         v-if="editing?.kind === 'note' && editorAnchor"
