@@ -29,6 +29,11 @@ afterEach(async () => {
 })
 
 describe('local API', () => {
+  it('refuses to delete the Inbox board', async () => {
+    const res = await fetch(`${base}/boards/inbox`, { method: 'DELETE' })
+    expect(res.status).toBe(409)
+  })
+
   it('round-trips a board through the repository', async () => {
     const ctx = testContext()
     const repo = new HttpBoardRepository(base)

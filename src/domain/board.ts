@@ -1,6 +1,7 @@
 import { newUuid } from './ids'
 import { checkRelationTypeDraft, STARTER_RELATION_TYPES, type RelationTypeDraft } from './relationTypes'
 import {
+  INBOX_ID,
   SCHEMA_VERSION,
   LABELS,
   type Board,
@@ -189,6 +190,7 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
 export function renameBoard(board: Board, name: string): Board {
   const n = name.trim()
   if (!n) throw new DomainError('A board needs a name.')
+  if (board.id === INBOX_ID) throw new DomainError('The Inbox can’t be renamed.')
   return { ...board, name: n }
 }
 

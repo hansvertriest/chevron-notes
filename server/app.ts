@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { INBOX_ID } from '../src/domain/types.ts'
 import { isBoardId, type BoardFolder } from './boardFolder.ts'
 
 /**
@@ -9,7 +10,7 @@ import { isBoardId, type BoardFolder } from './boardFolder.ts'
  *   GET    /api/boards      → 200 [{ id, name, updatedAt }], most recent first
  *   GET    /api/boards/:id  → 200 board JSON, or 404
  *   PUT    /api/boards/:id  → 204 after the board is written (its `id` must match)
- *   DELETE /api/boards/:id  → 204, or 404
+ *   DELETE /api/boards/:id  → 204, or 404; 409 for the built-in Inbox board
  *
  * Every response carries `X-Chevron-Api`, so the app can tell this API's
  * answers from a dev proxy's error page when the API isn't running.
@@ -68,6 +69,7 @@ async function handle(boards: BoardFolder, req: IncomingMessage, res: ServerResp
   }
 
   if (req.method === 'DELETE') {
+    if (id === INBOX_ID) return send(res, 409, { error: 'The Inbox can’t be deleted' })
     if (!(await boards.remove(id))) return send(res, 404, { error: 'No such board' })
     res.writeHead(204)
     return res.end()
