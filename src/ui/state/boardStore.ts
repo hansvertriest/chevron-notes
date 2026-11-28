@@ -3,6 +3,12 @@ import {
   addRelationType,
   applyChain,
   createBoard,
+  createInbox,
+  DomainError,
+  INBOX_ID,
+  isInbox,
+  moveNote,
+  splitLabels,
   renameBoard,
   deleteNote,
   deleteRelation,
@@ -43,6 +49,8 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   const loadError = ref<string | null>(null)
   const saveState = ref<SaveState>('saved')
   const saveError = ref<string | null>(null)
+  /** Notes on the Inbox board, wherever you are. */
+  const inboxCount = ref(0)
 
   let saving: Promise<void> | null = null
   let dirty = false
@@ -71,21 +79,39 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   function touchSummary(b: Board) {
     const entry = { id: b.id, name: b.name, updatedAt: ctx.now() }
     boards.value = [entry, ...boards.value.filter((s) => s.id !== b.id)]
+    if (isInbox(b)) inboxCount.value = b.notes.length
+  }
+
+  /** The board to open when none is asked for: the most recent topic board, else the Inbox. */
+  const latestTopic = () => boards.value.find((s) => !isInbox(s.id))?.id ?? INBOX_ID
+
+  /** The Inbox board as stored; created and stored when it doesn't exist yet. */
+  async function loadInbox(): Promise<Board> {
+    try {
+      return await repo.load(INBOX_ID)
+    } catch (e) {
+      if (!(e instanceof BoardNotFoundError)) throw e
+      const inbox = createInbox(ctx)
+      await repo.save(inbox)
+      return inbox
+    }
   }
 
   /**
-   * Loads the board list and opens `preferredId` when it exists, else the
-   * most recent board. With no boards at all it starts a new one, which is
-   * stored on its first change.
+   * Makes sure the Inbox board exists, loads the board list and opens
+   * `preferredId` when it exists, else the most recent topic board, else
+   * the Inbox.
    */
   async function load(preferredId?: BoardId | null) {
     loadState.value = 'loading'
     loadError.value = null
     try {
+      const inbox = await loadInbox()
+      inboxCount.value = inbox.notes.length
       boards.value = await repo.list()
-      const id = boards.value.find((s) => s.id === preferredId)?.id ?? boards.value[0]?.id
-      if (id) show(await repo.load(id), true)
-      else show(createBoard(ctx), false)
+      if (!boards.value.some((s) => s.id === INBOX_ID)) boards.value = [...boards.value, { id: INBOX_ID, name: inbox.name, updatedAt: ctx.now() }]
+      const id = boards.value.find((s) => s.id === preferredId)?.id ?? latestTopic()
+      show(id === INBOX_ID ? inbox : await repo.load(id!), true)
     } catch (e) {
       failLoad(e)
     }
@@ -127,6 +153,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   /** Deletes the open board and opens the next most recent one, or a new one. */
   async function deleteOpenBoard() {
     const id = board.value.id
+    if (isInbox(id)) throw new DomainError('The Inbox can’t be deleted.')
     await (saving ?? Promise.resolve())
     try {
       await repo.delete(id)
@@ -136,9 +163,41 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       return
     }
     boards.value = boards.value.filter((s) => s.id !== id)
-    const next = boards.value[0]
-    if (next) await open(next.id)
-    else show(createBoard(ctx), false)
+    await open(latestTopic())
+  }
+
+  /**
+   * Quick capture: one note, with `TODO:` and `?` read as labels, onto the
+   * Inbox board, whichever board is open. Returns the note's id.
+   */
+  async function capture(raw: string): Promise<NoteId> {
+    const { text, labels } = splitLabels(raw)
+    const plan: ChainPlan = { nodes: [{ kind: 'new', text, labels }], links: [] }
+    if (isInbox(board.value)) {
+      const r = applyChain(board.value, plan, ctx)
+      change(r.board)
+      return r.chainNoteIds[0]!
+    }
+    const r = applyChain(await repo.load(INBOX_ID), plan, ctx)
+    await repo.save(r.board)
+    touchSummary(r.board)
+    // Keep the open board first in the list.
+    touchSummary(board.value)
+    return r.chainNoteIds[0]!
+  }
+
+  /**
+   * Moves a note from the open board to another one, into that board's
+   * inbox. The target is saved first, so a failure never loses the note.
+   * Returns how many relations had to stay behind.
+   */
+  async function moveNoteTo(id: NoteId, targetId: BoardId): Promise<number> {
+    if (!(await settle())) throw new DomainError('This board isn’t saved yet. Retry the save first.')
+    const r = moveNote(board.value, await repo.load(targetId), id)
+    await repo.save(r.target)
+    touchSummary(r.target)
+    change(r.source)
+    return r.droppedRelations
   }
 
   function save(): Promise<void> {
@@ -183,8 +242,11 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     unsavedNoteIds,
     load,
     open,
+    inboxCount: readonly(inboxCount),
     newBoard,
     deleteOpenBoard,
+    capture,
+    moveNoteTo,
     renameBoard(name: string) {
       change(renameBoard(board.value, name))
     },
