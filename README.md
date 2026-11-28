@@ -215,10 +215,10 @@ you know where they go:
 - **The Inbox board** is built in, always first in the board list, and can't be
   renamed or deleted. The round `+` at the bottom right (Alt+N) adds a note
   to it from any board.
-- **Every board's inbox** (top-left, Alt+I) holds the board's notes that aren't
-  linked to anything yet; they stay off the canvas. Tap one to start a chain
-  from it in the bar, or press *Move…* to send it to another board's inbox.
-  Once it has a relation it joins the graph.
+- **Every board's inbox** is a dashed box below the graph holding the board's
+  notes that aren't linked to anything yet (Alt+I pans to it). Open one and
+  press *Link from the bar* to start a chain from it, or *Move to…* to send it
+  to another board's inbox. Once it has a relation it joins the graph.
 
 ```sh
 npm test         # Vitest: domain, parser, layout, storage, API, stores, reminders
@@ -236,7 +236,7 @@ npm run typecheck
 | `/` `Esc` | anywhere | back to the bar |
 | `Alt+L` | canvas | open questions and TODOs |
 | `Alt+G` | canvas | sketch pad |
-| `Alt+I` | canvas | the board's inbox |
+| `Alt+I` | canvas | pan to the board's inbox |
 | `Alt+N` | canvas | quick note to the Inbox |
 | `Alt+D` | anywhere | switch between Canvas and Day |
 | `Esc` | Day view | dismiss the block-end reminder, then close the review |

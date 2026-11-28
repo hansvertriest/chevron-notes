@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Board, NoteId, RelationId, Tone } from '../../domain'
-import { DEFAULT_LAYOUT, edgeGeometry, type Point, type Size } from '../../layout'
+import { DEFAULT_LAYOUT, edgeGeometry, type Bounds, type Point, type Size } from '../../layout'
 import { useCanvasGestures } from './gestures'
 import NoteCard from './NoteCard.vue'
 import type { CameraControls } from './useCamera'
@@ -11,6 +11,8 @@ const props = defineProps<{
   positions: Record<string, Point>
   sizes: Record<string, Size>
   roots: Set<NoteId>
+  /** The board's inbox: the box its unlinked notes sit in, below the graph. */
+  inbox: { box: Bounds; count: number; title: string } | null
   fresh: Set<string>
   highlighted: Set<NoteId>
   unsaved: Set<NoteId>
@@ -99,6 +101,19 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
     @wheel.prevent="gestures.onWheel"
   >
     <div class="world" :style="worldStyle">
+      <div
+        v-if="inbox"
+        class="inbox-box"
+        :style="{
+          left: `${inbox.box.minX}px`,
+          top: `${inbox.box.minY}px`,
+          width: `${inbox.box.maxX - inbox.box.minX}px`,
+          height: `${inbox.box.maxY - inbox.box.minY}px`,
+        }"
+      >
+        <span>{{ inbox.title }} · {{ inbox.count }}</span>
+        <span class="sub">not linked yet</span>
+      </div>
       <svg
         class="edges"
         :style="{ left: `${svgBox.minX}px`, top: `${svgBox.minY}px` }"
@@ -186,6 +201,29 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
   left: 0;
   top: 0;
   transform-origin: 0 0;
+}
+.inbox-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 9px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.inbox-box .sub {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.8;
 }
 .edges {
   position: absolute;
