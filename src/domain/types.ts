@@ -9,8 +9,8 @@ export type RelationTypeId = string
 export type BoardId = string
 export type UserId = string
 
-/** How a relation reads: green, red or neutral on the canvas. */
-export type Tone = 'positive' | 'negative' | 'neutral'
+/** How a relation reads: green, red, amber or neutral on the canvas. */
+export type Tone = 'positive' | 'negative' | 'caution' | 'neutral'
 
 /**
  * A relation pair such as `improved-by` / `improves`. Relations are stored
