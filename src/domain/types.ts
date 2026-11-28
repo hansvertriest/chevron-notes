@@ -26,12 +26,21 @@ export interface RelationType {
   plain?: boolean
 }
 
+/**
+ * Something still open about a note: a `question` is typed with a trailing
+ * `?` and drawn yellow, a `todo` is typed with a leading `TODO:` and outlined
+ * yellow. Removing the label marks it answered or done.
+ */
+export type Label = 'question' | 'todo'
+
+export const LABELS: readonly Label[] = ['question', 'todo']
+
 export interface Note {
   id: NoteId
   text: string
   createdAt: string
-  /** An open question: typed with a trailing `?`, drawn yellow. Absent means false. */
-  question?: boolean
+  /** In the order of `LABELS`. Absent means none. */
+  labels?: Label[]
 }
 
 /** Always stored in canonical direction: `from -canonical-> to`. */
@@ -43,7 +52,7 @@ export interface Relation {
   createdAt: string
 }
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 export interface Board {
   schemaVersion: typeof SCHEMA_VERSION

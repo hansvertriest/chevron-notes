@@ -10,9 +10,9 @@ import {
   relationsOf,
   renameBoard,
   searchNotes,
-  setNoteQuestion,
+  setNoteLabels,
   setRelationType,
-  splitQuestion,
+  splitLabels,
   swapRelation,
   updateNoteText,
   type ChainPlan,
@@ -31,7 +31,7 @@ const chain = (...parts: (string | { id: string })[]): ChainPlan['nodes'] =>
 describe('createBoard', () => {
   it('starts empty with a schema version, no owner and the starter relations', () => {
     const { board } = fresh()
-    expect(board.schemaVersion).toBe(1)
+    expect(board.schemaVersion).toBe(2)
     expect(board.ownerId).toBeNull()
     expect(board.notes).toEqual([])
     expect(board.relationTypes.map((t) => t.canonical)).toEqual([
@@ -162,31 +162,34 @@ describe('applyChain', () => {
   })
 })
 
-describe('questions', () => {
-  it('splits a trailing ? off the text', () => {
-    expect(splitQuestion('  why so slow ?? ')).toEqual({ text: 'why so slow', question: true })
-    expect(splitQuestion('why? because')).toEqual({ text: 'why? because', question: false })
-    expect(splitQuestion('?')).toEqual({ text: '', question: true })
+describe('labels', () => {
+  it('splits a leading TODO: and a trailing ? off the text', () => {
+    expect(splitLabels('  why so slow ?? ')).toEqual({ text: 'why so slow', labels: ['question'] })
+    expect(splitLabels('why? because')).toEqual({ text: 'why? because', labels: [] })
+    expect(splitLabels('?')).toEqual({ text: '', labels: ['question'] })
+    expect(splitLabels('TODO: restart the server')).toEqual({ text: 'restart the server', labels: ['todo'] })
+    expect(splitLabels('todo:ask why?')).toEqual({ text: 'ask why', labels: ['question', 'todo'] })
+    expect(splitLabels('a TODO: later')).toEqual({ text: 'a TODO: later', labels: [] })
   })
 
-  it('creates question notes and marks existing ones, never unmarking', () => {
+  it('creates labelled notes and adds labels to existing ones, never removing', () => {
     const { ctx, board: b0 } = fresh()
-    const { board: b1 } = applyChain(b0, { nodes: [{ kind: 'new', text: 'pool', question: true }], links: [] }, ctx)
-    expect(b1.notes[0]).toMatchObject({ text: 'pool', question: true })
+    const { board: b1 } = applyChain(b0, { nodes: [{ kind: 'new', text: 'pool', labels: ['question'] }], links: [] }, ctx)
+    expect(b1.notes[0]).toMatchObject({ text: 'pool', labels: ['question'] })
     const { board: b2 } = applyChain(b1, { nodes: chain('other'), links: [] }, ctx)
-    expect(b2.notes[1]).not.toHaveProperty('question')
-    const { board: b3 } = applyChain(b2, { nodes: [{ kind: 'new', text: 'Other', question: true }], links: [] }, ctx)
-    expect(b3.notes[1]!.question).toBe(true)
-    const { board: b4 } = applyChain(b3, { nodes: [{ kind: 'existing', id: b3.notes[0]!.id }], links: [] }, ctx)
-    expect(b4.notes[0]!.question).toBe(true)
+    expect(b2.notes[1]).not.toHaveProperty('labels')
+    const { board: b3 } = applyChain(b2, { nodes: [{ kind: 'new', text: 'Other', labels: ['todo'] }], links: [] }, ctx)
+    expect(b3.notes[1]!.labels).toEqual(['todo'])
+    const { board: b4 } = applyChain(b3, { nodes: [{ kind: 'existing', id: b3.notes[0]!.id, labels: ['todo'] }], links: [] }, ctx)
+    expect(b4.notes[0]!.labels).toEqual(['question', 'todo'])
   })
 
-  it('toggles the question mark from the editor', () => {
+  it('sets and removes labels from the editor or the overview', () => {
     const { ctx, board: b0 } = fresh()
     const { board } = applyChain(b0, { nodes: chain('a'), links: [] }, ctx)
     const id = board.notes[0]!.id
-    expect(setNoteQuestion(board, id, true).notes[0]!.question).toBe(true)
-    expect(setNoteQuestion(setNoteQuestion(board, id, true), id, false).notes[0]).not.toHaveProperty('question')
+    expect(setNoteLabels(board, id, ['todo', 'question']).notes[0]!.labels).toEqual(['question', 'todo'])
+    expect(setNoteLabels(setNoteLabels(board, id, ['todo']), id, []).notes[0]).not.toHaveProperty('labels')
   })
 })
 

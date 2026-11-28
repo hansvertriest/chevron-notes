@@ -6,7 +6,7 @@ import {
   renameBoard,
   deleteNote,
   deleteRelation,
-  setNoteQuestion,
+  setNoteLabels,
   setRelationType,
   swapRelation,
   systemContext,
@@ -16,6 +16,7 @@ import {
   type ChainPlan,
   type ChainResult,
   type Context,
+  type Label,
   type NoteId,
   type RelationId,
   type RelationType,
@@ -201,9 +202,12 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       change(result.board)
       return result.type
     },
-    /** Text and question mark together, as one change. */
-    editNote(id: NoteId, text: string, question: boolean) {
-      change(setNoteQuestion(updateNoteText(board.value, id, text), id, question))
+    /** Text and labels together, as one change. */
+    editNote(id: NoteId, text: string, labels: Label[]) {
+      change(setNoteLabels(updateNoteText(board.value, id, text), id, labels))
+    },
+    setNoteLabels(id: NoteId, labels: Label[]) {
+      change(setNoteLabels(board.value, id, labels))
     },
     deleteNote(id: NoteId) {
       change(deleteNote(board.value, id))

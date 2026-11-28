@@ -30,13 +30,13 @@ function onKey(e: KeyboardEvent) {
 <template>
   <div
     class="note"
-    :class="{ root, fresh, highlighted, unsaved, selected, question: note.question }"
+    :class="[{ root, fresh, highlighted, unsaved, selected }, note.labels?.map((l) => `label-${l}`)]"
     :style="{
       transform: `translate(${at.x - size.width / 2}px, ${at.y - size.height / 2}px)`,
       width: `${size.width}px`,
       height: `${size.height}px`,
     }"
-    :title="note.question ? `${note.text}?` : note.text"
+    :title="`${note.labels?.includes('todo') ? 'TODO: ' : ''}${note.text}${note.labels?.includes('question') ? '?' : ''}`"
     :data-note="note.id"
     tabindex="0"
     @click.stop="emit('open', false)"
@@ -81,9 +81,13 @@ function onKey(e: KeyboardEvent) {
   border-color: var(--accent);
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
 }
-.question .inner {
+.label-question .inner {
   border-color: var(--question);
   background: color-mix(in srgb, var(--question) 22%, var(--surface));
+}
+.label-todo .inner {
+  outline: 2px solid var(--todo);
+  outline-offset: 2px;
 }
 .unsaved .inner {
   border-style: dashed;

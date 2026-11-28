@@ -9,6 +9,7 @@ import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
 import BoardOverlay from './chrome/BoardOverlay.vue'
 import BoardSwitcher from './chrome/BoardSwitcher.vue'
+import LabelOverview from './chrome/LabelOverview.vue'
 import SaveStatus from './chrome/SaveStatus.vue'
 import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
@@ -150,13 +151,19 @@ const editorAnchor = computed<Point | null>(() => {
 })
 
 /* ---------- corner panels ---------- */
-type Corner = 'sketch'
+type Corner = 'sketch' | 'labels'
 const corner = ref<Corner | null>(null)
-const CORNER_KEYS: Record<string, Corner> = { KeyG: 'sketch' }
+const CORNER_KEYS: Record<string, Corner> = { KeyG: 'sketch', KeyL: 'labels' }
 
 function toggleCorner(panel: Corner) {
   corner.value = corner.value === panel ? null : panel
   if (!corner.value) focusBar()
+}
+
+function showNote(id: NoteId) {
+  const p = target.value[id]
+  if (p) cam.animateTo(cam.centring(p), 420)
+  openNote(id, false)
 }
 
 /* ---------- keyboard ---------- */
@@ -214,6 +221,7 @@ onBeforeUnmount(() => {
     <BoardSwitcher @switched="onSwitched" />
     <ToneLegend v-if="store.loadState.value === 'ready' && board.notes.length" :types="board.relationTypes" />
     <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
+    <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
     <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
 
     <NoteEditor

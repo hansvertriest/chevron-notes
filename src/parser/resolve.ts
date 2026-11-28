@@ -122,8 +122,8 @@ export function resolveChain(board: Board, input: string): ResolvedChain {
       : {
           nodes: nodes.map((n) =>
             n.noteId
-              ? { kind: 'existing', id: n.noteId, question: n.question }
-              : { kind: 'new', text: n.text, question: n.question },
+              ? { kind: 'existing', id: n.noteId, labels: n.labels }
+              : { kind: 'new', text: n.text, labels: n.labels },
           ),
           links: relations.map((r, i) => ({
             typeId: r.type!.id,

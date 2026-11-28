@@ -16,7 +16,7 @@ function boardWith(...texts: string[]): Board {
 describe('parseChain', () => {
   it('reads a single note', () => {
     expect(parseChain('Performance issue')).toEqual([
-      { kind: 'node', text: 'Performance issue', ref: false, question: false, start: 0, end: 17 },
+      { kind: 'node', text: 'Performance issue', ref: false, labels: [], start: 0, end: 17 },
     ])
   })
 
@@ -42,14 +42,15 @@ describe('parseChain', () => {
     expect(parseChain('a - b')).toHaveLength(1)
   })
 
-  it('strips a trailing ? and marks the node as a question', () => {
-    const segs = parseChain('Redis or in-memory?? -answered-by> @pool size ? -> plain')
-    expect(segs.filter((s) => s.kind === 'node').map((s) => [s.text, s.question])).toEqual([
-      ['Redis or in-memory', true],
-      ['pool size', true],
-      ['plain', false],
+  it('strips TODO: and a trailing ? and labels the node', () => {
+    const segs = parseChain('Redis or in-memory?? -answered-by> @pool size ? -> TODO:@pool -> TODO: plain')
+    expect(segs.filter((s) => s.kind === 'node').map((s) => [s.text, s.ref, s.labels])).toEqual([
+      ['Redis or in-memory', false, ['question']],
+      ['pool size', true, ['question']],
+      ['pool', true, ['todo']],
+      ['plain', false, ['todo']],
     ])
-    expect(parseChain('why? because')[0]).toMatchObject({ text: 'why? because', question: false })
+    expect(parseChain('why? because')[0]).toMatchObject({ text: 'why? because', labels: [] })
   })
 
   it('keeps an unfinished relation as an empty node at the end', () => {
@@ -74,7 +75,7 @@ describe('resolveChain', () => {
       { typeId: 'blocked-by', canonical: false },
       { typeId: 'improved-by', canonical: false },
     ])
-    expect(r.plan?.nodes[0]).toEqual({ kind: 'existing', id: board.notes[0]!.id, question: false })
+    expect(r.plan?.nodes[0]).toEqual({ kind: 'existing', id: board.notes[0]!.id, labels: [] })
   })
 
   it('reuses notes with the same text', () => {
@@ -105,12 +106,12 @@ describe('resolveChain', () => {
     expect(resolveChain(board, 'a -> A').errors).toEqual(['A note can’t relate to itself.'])
   })
 
-  it('passes the question mark on to the plan, for new and existing notes', () => {
-    const r = resolveChain(board, 'is it the pool? -caused-by> @raising max?')
+  it('passes labels on to the plan, for new and existing notes', () => {
+    const r = resolveChain(board, 'is it the pool? -caused-by> TODO:@raising max')
     expect(r.parts[0]).toMatchObject({ status: 'new', display: 'is it the pool' })
     expect(r.plan?.nodes).toEqual([
-      { kind: 'new', text: 'is it the pool', question: true },
-      { kind: 'existing', id: board.notes[0]!.id, question: true },
+      { kind: 'new', text: 'is it the pool', labels: ['question'] },
+      { kind: 'existing', id: board.notes[0]!.id, labels: ['todo'] },
     ])
   })
 

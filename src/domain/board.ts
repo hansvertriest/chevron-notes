@@ -2,7 +2,9 @@ import { newUuid } from './ids'
 import { checkRelationTypeDraft, STARTER_RELATION_TYPES, type RelationTypeDraft } from './relationTypes'
 import {
   SCHEMA_VERSION,
+  LABELS,
   type Board,
+  type Label,
   type Note,
   type NoteId,
   type Relation,
@@ -79,19 +81,27 @@ export function relationsOf(board: Board, noteId: NoteId): Relation[] {
 
 /* ---------- adding a chain ---------- */
 
-/** `question: true` marks the note as a question; an existing note is never unmarked by a chain. */
+/** `labels` are added to the note; a chain never removes a label from an existing note. */
 export type ChainNode =
-  | { kind: 'existing'; id: NoteId; question?: boolean }
-  | { kind: 'new'; text: string; question?: boolean }
+  | { kind: 'existing'; id: NoteId; labels?: Label[] }
+  | { kind: 'new'; text: string; labels?: Label[] }
 
 /**
- * The question rule: text that ends with `?` is a question, and the `?` is
- * not part of its text. `how do we invalidate on writes?` becomes the text
- * `how do we invalidate on writes`, marked as a question.
+ * The label rules: text that starts with `TODO:` is a todo and text that ends
+ * with `?` is a question, and neither marker is part of the text.
+ * `TODO: ask why it is slow?` becomes the text `ask why it is slow`, with both labels.
  */
-export function splitQuestion(raw: string): { text: string; question: boolean } {
-  const m = /^(.*?)\s*\?+\s*$/s.exec(raw)
-  return m ? { text: m[1]!.trim(), question: true } : { text: raw.trim(), question: false }
+export function splitLabels(raw: string): { text: string; labels: Label[] } {
+  const todo = /^\s*todo:\s*(.*)$/is.exec(raw)
+  const rest = todo ? todo[1]! : raw
+  const question = /^(.*?)\s*\?+\s*$/s.exec(rest)
+  const found = { todo: !!todo, question: !!question }
+  return { text: (question ? question[1]! : rest).trim(), labels: LABELS.filter((l) => found[l]) }
+}
+
+/** The labels of both lists, in the order of `LABELS`. */
+function mergeLabels(a: readonly Label[] = [], b: readonly Label[] = []): Label[] {
+  return LABELS.filter((l) => a.includes(l) || b.includes(l))
 }
 
 export interface ChainLink {
@@ -127,25 +137,27 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
   const createdNoteIds: NoteId[] = []
   const createdRelationIds: RelationId[] = []
 
-  const markQuestion = (id: NoteId) => {
+  const addLabels = (id: NoteId, labels: Label[] = []) => {
     const i = notes.findIndex((n) => n.id === id)
-    if (i >= 0 && !notes[i]!.question) notes[i] = { ...notes[i]!, question: true }
+    if (i >= 0 && labels.some((l) => !notes[i]!.labels?.includes(l)))
+      notes[i] = { ...notes[i]!, labels: mergeLabels(notes[i]!.labels, labels) }
   }
 
   const ids = plan.nodes.map((node) => {
     if (node.kind === 'existing') {
       if (!notes.some((n) => n.id === node.id)) throw new DomainError('That note no longer exists.')
-      if (node.question) markQuestion(node.id)
+      addLabels(node.id, node.labels)
       return node.id
     }
     const text = node.text.trim()
     if (!text) throw new DomainError('A note needs some text.')
     const same = notes.find((n) => norm(n.text) === norm(text))
     if (same) {
-      if (node.question) markQuestion(same.id)
+      addLabels(same.id, node.labels)
       return same.id
     }
-    const note: Note = { id: ctx.newId(), text, createdAt: now, ...(node.question ? { question: true } : {}) }
+    const labels = mergeLabels(node.labels)
+    const note: Note = { id: ctx.newId(), text, createdAt: now, ...(labels.length ? { labels } : {}) }
     notes.push(note)
     createdNoteIds.push(note.id)
     return note.id
@@ -189,14 +201,15 @@ export function updateNoteText(board: Board, id: NoteId, text: string): Board {
   return { ...board, notes: board.notes.map((n) => (n.id === id ? { ...n, text: t } : n)) }
 }
 
-export function setNoteQuestion(board: Board, id: NoteId, question: boolean): Board {
+export function setNoteLabels(board: Board, id: NoteId, labels: readonly Label[]): Board {
   if (!noteById(board, id)) throw new DomainError('That note no longer exists.')
+  const kept = mergeLabels(labels)
   return {
     ...board,
     notes: board.notes.map((n) => {
       if (n.id !== id) return n
-      const { question: _, ...rest } = n
-      return question ? { ...rest, question: true } : rest
+      const { labels: _, ...rest } = n
+      return kept.length ? { ...rest, labels: kept } : rest
     }),
   }
 }

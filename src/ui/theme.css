@@ -13,6 +13,7 @@
   --caution: #f0a03c;
   --neutral: #8d939e;
   --question: #e8c547;
+  --todo: #e8c547;
   --shadow: 0 8px 30px rgb(0 0 0 / 0.35);
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -32,6 +33,7 @@
     --caution: #d97706;
     --neutral: #7a808a;
     --question: #c99a06;
+    --todo: #c99a06;
     --shadow: 0 8px 30px rgb(0 0 0 / 0.12);
   }
 }

@@ -38,7 +38,7 @@ describe('local API', () => {
     await repo.save(board)
     expect(await repo.load(board.id)).toEqual(board)
     const onDisk = JSON.parse(await readFile(join(folder.dir, `${board.id}.json`), 'utf8'))
-    expect(onDisk.schemaVersion).toBe(1)
+    expect(onDisk.schemaVersion).toBe(2)
   })
 
   it('keeps boards apart, lists them and deletes one', async () => {

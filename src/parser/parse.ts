@@ -1,11 +1,11 @@
-import { splitQuestion } from '../domain'
+import { splitLabels, type Label } from '../domain'
 
 /**
  * Syntax of the command bar, with no knowledge of the board:
  *
  *   chain    = node ( relation node )*
  *   relation = whitespace "/"? "-" name? ">" whitespace?     (no name: a plain link)
- *   node     = ( "@" query | text ) "?"?           (a trailing ? marks a question)
+ *   node     = "TODO:"? ( "@" query | text ) "?"?    (labels: TODO: a todo, a trailing ? a question)
  *
  * A relation needs a space before the `-`, so `e-mail` or `a->b` stay text.
  * A `/` fans out: `a /-> b /-> c` links both `b` and `c` to `a`.
@@ -22,8 +22,8 @@ export interface NodeSegment extends Span {
   text: string
   /** True for an `@reference` to an existing note. */
   ref: boolean
-  /** True when the text ended with `?`, which is stripped from `text`. */
-  question: boolean
+  /** From a leading `TODO:` and a trailing `?`, which are stripped from `text`. */
+  labels: Label[]
 }
 
 export interface RelationSegment extends Span {
@@ -39,10 +39,9 @@ export type Segment = NodeSegment | RelationSegment
 const RELATION_TOKEN = /\s+(\/)?-([a-z][a-z0-9_-]*)?>\s*/gi
 
 function nodeSegment(input: string, start: number, end: number): NodeSegment {
-  const raw = input.slice(start, end).trim()
-  const ref = raw.startsWith('@')
-  const { text, question } = splitQuestion(ref ? raw.slice(1) : raw)
-  return { kind: 'node', text, ref, question, start, end }
+  const { text, labels } = splitLabels(input.slice(start, end))
+  const ref = text.startsWith('@')
+  return { kind: 'node', text: ref ? text.slice(1).trim() : text, ref, labels, start, end }
 }
 
 /** Splits the input into alternating node and relation segments, starting and ending with a node. */
