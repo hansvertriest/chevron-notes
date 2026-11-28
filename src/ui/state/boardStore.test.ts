@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createBoard, type Board } from '../../domain'
+import { createBoard, INBOX_ID, type Board } from '../../domain'
 import { testContext } from '../../domain/testing'
 import { BoardNotFoundError, RepositoryUnavailableError, type BoardRepository } from '../../storage'
 import { createBoardStore } from './boardStore'
@@ -28,18 +28,32 @@ class FakeRepo implements BoardRepository {
   async delete(id: string) {
     this.stored.delete(id)
   }
+  /** The one board that isn't the Inbox. */
   get only() {
-    return [...this.stored.values()][0]
+    return [...this.stored.values()].find((b) => b.id !== INBOX_ID)
+  }
+  get inbox() {
+    return this.stored.get(INBOX_ID)
   }
 }
 
 const note = (text: string) => ({ nodes: [{ kind: 'new' as const, text }], links: [] })
 
+/** A store on a repo that already has one topic board, opened. */
+async function withTopic() {
+  const repo = new FakeRepo()
+  const ctx = testContext()
+  await repo.save(createBoard(ctx, 'Topic'))
+  repo.saves = 0
+  const store = createBoardStore(repo, ctx)
+  await store.load()
+  repo.saves = 0
+  return { repo, store }
+}
+
 describe('boardStore', () => {
   it('loads, adds a chain and saves it', async () => {
-    const repo = new FakeRepo()
-    const store = createBoardStore(repo, testContext())
-    await store.load()
+    const { repo, store } = await withTopic()
     expect(store.loadState.value).toBe('ready')
     store.addChain(note('a'))
     expect(store.saveState.value).toBe('saving')
@@ -72,9 +86,7 @@ describe('boardStore', () => {
   })
 
   it('saves changes made during a save right after it', async () => {
-    const repo = new FakeRepo()
-    const store = createBoardStore(repo, testContext())
-    await store.load()
+    const { repo, store } = await withTopic()
     store.addChain(note('a'))
     store.addChain(note('b'))
     store.addChain(note('c'))
@@ -95,20 +107,18 @@ describe('boardStore', () => {
     expect(store.board.value.name).toBe('A')
     await store.load('unknown')
     expect(store.board.value.name).toBe('B')
-    expect(store.boards.value.map((s) => s.name)).toEqual(['B', 'A'])
+    expect(store.boards.value.map((s) => s.name)).toEqual(['Inbox', 'B', 'A'])
   })
 
   it('creates, switches, renames and deletes boards', async () => {
-    const repo = new FakeRepo()
-    const store = createBoardStore(repo, testContext())
-    await store.load()
+    const { repo, store } = await withTopic()
     store.addChain(note('first'))
     const first = store.board.value.id
     expect(await store.newBoard('Second')).toBe(true)
     await store.whenSaved()
     expect(store.board.value.notes).toEqual([])
     expect(repo.stored.get(first)?.notes).toHaveLength(1)
-    expect(store.boards.value.map((s) => s.name)).toEqual(['Second', 'My board'])
+    expect(store.boards.value.map((s) => s.name)).toEqual(['Second', 'Topic', 'Inbox'])
 
     store.renameBoard('Renamed')
     await store.whenSaved()
@@ -121,7 +131,9 @@ describe('boardStore', () => {
     expect(repo.stored.has(first)).toBe(false)
     expect(store.board.value.name).toBe('Renamed')
     await store.deleteOpenBoard()
-    expect(store.boards.value).toEqual([])
+    expect(store.boards.value.map((s) => s.name)).toEqual(['Inbox'])
+    expect(store.board.value.id).toBe(INBOX_ID)
+    await expect(store.deleteOpenBoard()).rejects.toThrow('can’t be deleted')
     expect(store.loadState.value).toBe('ready')
   })
 
@@ -135,5 +147,44 @@ describe('boardStore', () => {
     const id = store.board.value.id
     expect(await store.newBoard('Other')).toBe(false)
     expect(store.board.value.id).toBe(id)
+  })
+
+  it('creates the Inbox on first load and opens it when there is no other board', async () => {
+    const repo = new FakeRepo()
+    const store = createBoardStore(repo, testContext())
+    await store.load()
+    expect(repo.inbox?.name).toBe('Inbox')
+    expect(store.board.value.id).toBe(INBOX_ID)
+    expect(store.inboxCount.value).toBe(0)
+  })
+
+  it('captures onto the Inbox from another board, and on the Inbox itself', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    await store.capture('TODO: call Sam?')
+    expect(repo.inbox?.notes.map((n) => [n.text, n.labels])).toEqual([['call Sam', ['question', 'todo']]])
+    expect(store.board.value.id).toBe(topic)
+    expect(store.board.value.notes).toEqual([])
+    expect(store.inboxCount.value).toBe(1)
+    expect(store.boards.value[0]!.id).toBe(topic)
+
+    await store.open(INBOX_ID)
+    await store.capture('second')
+    await store.whenSaved()
+    expect(repo.inbox?.notes).toHaveLength(2)
+    expect(store.inboxCount.value).toBe(2)
+  })
+
+  it('moves a note from the open board to another one', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    await store.open(INBOX_ID)
+    await store.capture('idea')
+    const id = store.board.value.notes[0]!.id
+    expect(await store.moveNoteTo(id, topic)).toBe(0)
+    await store.whenSaved()
+    expect(repo.inbox?.notes).toEqual([])
+    expect(repo.stored.get(topic)?.notes.map((n) => n.text)).toEqual(['idea'])
+    expect(store.inboxCount.value).toBe(0)
   })
 })
