@@ -166,8 +166,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
 
   /**
    * Makes sure the Inbox board exists, loads the board list and opens
-   * `preferredId` when it exists, else the most recent topic board, else
-   * the Inbox.
+   * `preferredId` when it exists, else the Inbox, which is the home page.
    */
   async function load(preferredId?: BoardId | null) {
     loadState.value = 'loading'
@@ -178,7 +177,8 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       inboxCount.value = inbox.notes.length
       boards.value = await repo.list()
       if (!boards.value.some((s) => s.id === INBOX_ID)) boards.value = [...boards.value, { id: INBOX_ID, name: inbox.name, updatedAt: ctx.now() }]
-      const id = boards.value.find((s) => s.id === preferredId)?.id ?? latestTopic()
+      // The Inbox is the home page: it opens unless another board is asked for.
+      const id = boards.value.find((s) => s.id === preferredId)?.id ?? INBOX_ID
       show(id === INBOX_ID ? inbox : await repo.load(id!), true)
       void loadLinkedBoards()
     } catch (e) {
@@ -281,6 +281,36 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     return r.linked
   }
 
+  /* ---------- every board at once, for the home page ---------- */
+
+  /** Reloads every other board, so the home page shows what is stored now. */
+  async function loadAllBoards() {
+    for (const s of boards.value) {
+      if (s.id === board.value.id) continue
+      try {
+        remember(await repo.load(s.id))
+      } catch (e) {
+        if (!(e instanceof BoardNotFoundError)) console.error(e)
+      }
+    }
+  }
+
+  /** Every board as last loaded, the open one as it is now, in board-list order. */
+  const allBoards = computed(() =>
+    boards.value.flatMap((s) => {
+      const b = s.id === board.value.id ? board.value : others.value.get(s.id)
+      return b ? [b] : []
+    }),
+  )
+
+  /** Changes a note's labels on any board: the open one, or another one, saved right away. */
+  async function setLabelsOn(boardId: BoardId, noteId: NoteId, next: Label[]) {
+    if (boardId === board.value.id) return void change(setNoteLabels(board.value, noteId, next))
+    const b = setNoteLabels(await repo.load(boardId), noteId, next)
+    await repo.save(b)
+    remember(b)
+  }
+
   /* ---------- cross-board links ---------- */
 
   /** The open board's cross-board links, each with what is known of its far end. */
@@ -374,6 +404,9 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     capture,
     moveNoteTo,
     links: computed(() => links.value),
+    allBoards,
+    loadAllBoards,
+    setLabelsOn,
     crossLinks,
     boardFor,
     linkAcross,

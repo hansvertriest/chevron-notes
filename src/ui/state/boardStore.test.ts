@@ -51,10 +51,11 @@ const note = (text: string) => ({ nodes: [{ kind: 'new' as const, text }], links
 async function withTopic() {
   const repo = new FakeRepo()
   const ctx = testContext()
-  await repo.save(createBoard(ctx, 'Topic'))
+  const topic = createBoard(ctx, 'Topic')
+  await repo.save(topic)
   repo.saves = 0
   const store = createBoardStore(repo, ctx)
-  await store.load()
+  await store.load(topic.id)
   repo.saves = 0
   return { repo, store }
 }
@@ -103,7 +104,7 @@ describe('boardStore', () => {
     expect(repo.saves).toBe(2)
   })
 
-  it('opens the preferred board, else the most recent one', async () => {
+  it('opens the preferred board, else the Inbox as the home page', async () => {
     const repo = new FakeRepo()
     const ctx = testContext()
     const a = createBoard(ctx, 'A')
@@ -114,7 +115,7 @@ describe('boardStore', () => {
     await store.load(a.id)
     expect(store.board.value.name).toBe('A')
     await store.load('unknown')
-    expect(store.board.value.name).toBe('B')
+    expect(store.board.value.id).toBe(INBOX_ID)
     expect(store.boards.value.map((s) => s.name)).toEqual(['Inbox', 'B', 'A'])
   })
 
@@ -248,5 +249,19 @@ describe('boardStore', () => {
     expect(repo.inbox?.notes).toEqual([])
     expect(repo.stored.get(topic)?.relations).toHaveLength(1)
     expect(repo.links.links).toEqual([])
+  })
+
+  it('reads every board for the home page and closes a TODO on another board', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    store.addChain({ nodes: [{ kind: 'new', text: 'ship it', labels: ['todo'] }], links: [] })
+    await store.whenSaved()
+    await store.open(INBOX_ID)
+    await store.loadAllBoards()
+    expect(store.allBoards.value.map((b) => b.name).sort()).toEqual(['Inbox', 'Topic'])
+    const todo = store.allBoards.value.find((b) => b.id === topic)!.notes[0]!
+    await store.setLabelsOn(topic, todo.id, [])
+    expect(repo.stored.get(topic)?.notes[0]?.labels).toBeUndefined()
+    expect(store.allBoards.value.find((b) => b.id === topic)!.notes[0]!.labels).toBeUndefined()
   })
 })

@@ -15,6 +15,7 @@ import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
 import Sketch from './chrome/Sketch.vue'
 import QuickCapture from './chrome/QuickCapture.vue'
+import TodoOverview from './chrome/TodoOverview.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
@@ -108,7 +109,15 @@ async function onHashChange() {
   if (id && id !== board.value.id && (await store.open(id))) onSwitched()
 }
 
-/** Opens the board a ghost is on, at its note. */
+/** Opens a board, as from the board menu. */
+async function openBoard(id: string) {
+  if (await store.open(id)) onSwitched()
+}
+
+/** The home page's TODO overview, on the Inbox board. */
+const homeOpen = ref(true)
+
+/** Opens the board a note is on, at that note: a ghost, or a card on the home page. */
 async function openGhost(far: NoteRef) {
   editing.value = null
   if (!(await store.open(far.boardId))) return
@@ -293,6 +302,13 @@ onBeforeUnmount(() => {
     <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
     <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
     <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
+    <TodoOverview
+      v-if="store.loadState.value === 'ready' && isInbox(board)"
+      :open="homeOpen"
+      @toggle="homeOpen = !homeOpen"
+      @show="openGhost"
+      @open-board="openBoard"
+    />
     <QuickCapture :open="capturing" @toggle="capturing = !capturing" />
 
     <NoteEditor
