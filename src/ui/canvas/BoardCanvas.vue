@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { Board, NoteId, RelationId, Tone } from '../../domain'
+import type { Board, CrossLinkType, NoteId, NoteRef, RelationId, Tone } from '../../domain'
 import { DEFAULT_LAYOUT, edgeGeometry, type Bounds, type Point, type Size } from '../../layout'
 import { useCanvasGestures } from './gestures'
+import GhostCard from './GhostCard.vue'
 import NoteCard from './NoteCard.vue'
 import type { CameraControls } from './useCamera'
 
@@ -13,6 +14,10 @@ const props = defineProps<{
   roots: Set<NoteId>
   /** The board's inbox: the box its unlinked notes sit in, below the graph. */
   inbox: { box: Bounds; count: number; title: string } | null
+  /** Notes on other boards that notes here link to, by layout id. */
+  ghosts: { id: string; text: string; boardName: string; far: NoteRef }[]
+  /** Cross-board links, between a note here and a ghost. `noteId` is the note here. */
+  crossEdges: { id: string; from: string; to: string; noteId: NoteId; type: CrossLinkType }[]
   fresh: Set<string>
   highlighted: Set<NoteId>
   unsaved: Set<NoteId>
@@ -24,23 +29,37 @@ const props = defineProps<{
 const emit = defineEmits<{
   openNote: [id: NoteId, armDelete: boolean]
   openRelation: [id: RelationId]
+  openGhost: [far: NoteRef]
   backToBar: []
   backgroundDown: []
 }>()
 
 const TONES: Tone[] = ['positive', 'negative', 'caution', 'neutral']
 
-const edges = computed(() =>
-  props.board.relations.flatMap((r) => {
-    const a = props.positions[r.from]
-    const b = props.positions[r.to]
+const edges = computed(() => {
+  const size = (id: string) => props.sizes[id] ?? DEFAULT_LAYOUT.defaultSize
+  const geometry = (from: string, to: string) => {
+    const a = props.positions[from]
+    const b = props.positions[to]
+    return a && b ? edgeGeometry({ at: a, size: size(from) }, { at: b, size: size(to) }, DEFAULT_LAYOUT.rowGap) : null
+  }
+  const own = props.board.relations.flatMap((r) => {
     const type = props.board.relationTypes.find((t) => t.id === r.typeId)
-    if (!a || !b || !type) return []
-    const size = (id: string) => props.sizes[id] ?? DEFAULT_LAYOUT.defaultSize
-    const geo = edgeGeometry({ at: a, size: size(r.from) }, { at: b, size: size(r.to) }, DEFAULT_LAYOUT.rowGap)
-    return [{ id: r.id, type, geo }]
-  }),
-)
+    const geo = geometry(r.from, r.to)
+    return type && geo ? [{ id: r.id, type, geo, cross: null as NoteId | null }] : []
+  })
+  const cross = props.crossEdges.flatMap((e) => {
+    const geo = geometry(e.from, e.to)
+    return geo ? [{ id: e.id, type: e.type, geo, cross: e.noteId as NoteId | null }] : []
+  })
+  return [...own, ...cross]
+})
+
+/** A cross-board link opens its note here; a relation opens the relation editor. */
+function openEdge(e: { id: string; cross: NoteId | null }) {
+  if (e.cross) emit('openNote', e.cross, false)
+  else emit('openRelation', e.id)
+}
 
 /** The SVG covers every node with some margin; its content is shifted so world (0,0) stays at (0,0). */
 const svgBox = computed(() => {
@@ -138,14 +157,14 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           </marker>
         </defs>
         <g :transform="`translate(${-svgBox.minX}, ${-svgBox.minY})`">
-          <g v-for="e in edges" :key="e.id" :class="[`tone-${e.type.tone}`, { selected: e.id === selectedRelation }]">
+          <g v-for="e in edges" :key="e.id" :class="[`tone-${e.type.tone}`, { selected: e.id === selectedRelation, cross: e.cross }]">
             <path
               class="line"
               :d="e.geo.d"
               :marker-end="`url(#arrow-${e.type.tone})`"
               :stroke-dasharray="e.type.plain ? '4 4' : undefined"
             />
-            <path class="hit" :d="e.geo.d" @click.stop="emit('openRelation', e.id)" />
+            <path class="hit" :d="e.geo.d" @click.stop="openEdge(e)" />
           </g>
         </g>
       </svg>
@@ -158,13 +177,23 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           :style="{ left: `${e.geo.label.x}px`, top: `${e.geo.label.y}px` }"
           :data-relation="e.id"
           tabindex="0"
-          @click.stop="emit('openRelation', e.id)"
-          @keydown="onLabelKey($event, e.id)"
+          @click.stop="openEdge(e)"
+          @keydown="e.cross ? $event.key === 'Enter' && openEdge(e) : onLabelKey($event, e.id)"
         >
           <span>{{ e.type.canonical }}</span>
         </div>
       </template>
 
+      <template v-for="g in ghosts" :key="g.id">
+        <GhostCard
+          v-if="positions[g.id]"
+          :text="g.text"
+          :board-name="g.boardName"
+          :at="positions[g.id]!"
+          :size="sizes[g.id] ?? DEFAULT_LAYOUT.defaultSize"
+          @open="emit('openGhost', g.far)"
+        />
+      </template>
       <template v-for="n in board.notes" :key="n.id">
         <NoteCard
           v-if="positions[n.id]"
@@ -240,6 +269,10 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
 }
 .arrow {
   fill: var(--tone);
+}
+.cross .line {
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
 }
 .hit {
   fill: none;

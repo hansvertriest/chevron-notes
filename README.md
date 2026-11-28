@@ -56,6 +56,20 @@ you know where they go:
   press *Link from the bar* to start a chain from it, or *Move to…* to send it
   to another board's inbox. Once it has a relation it joins the graph.
 
+## Links between boards
+
+Any note can link to a note on another board: open the note and choose
+*Link to another board…*, then pick a relation, a board and a note. The note
+from the other board shows up as a faded ghost card with its board's name;
+tap it to go there. A dotted line is a cross-board link.
+
+*Move to…* works on any note. Its relations don't get lost: they become
+cross-board links to the notes they pointed to, and its cross-board links go
+with it. A link that ends up within one board becomes a normal relation again.
+
+Cross-board links are stored in their own file next to the boards,
+`data/boards/cross-board.links.json`.
+
 ```sh
 npm test         # Vitest: domain, parser, layout, storage, API, store
 npm run typecheck
