@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import { isInbox, looseNotes, type ChainResult, type NoteId, type RelationId, type TodoRef } from '../domain'
+import { isInbox, looseNotes, type ChainResult, type NoteId, type NoteRef, type RelationId, type TodoRef } from '../domain'
 import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, layoutInbox, type Point, type Size } from '../layout'
 import type { BoardRepository, DayRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
@@ -45,19 +45,44 @@ const board = store.board
 
 /* ---------- layout and camera ---------- */
 // Notes without a relation are the board's inbox: laid out in a box below the graph.
-const loose = computed(() => new Set(looseNotes(board.value).map((n) => n.id)))
-const graph = computed(() => ({
-  nodes: board.value.notes.filter((n) => !loose.value.has(n.id)).map((n) => n.id),
-  edges: board.value.relations.map((r) => {
-    const type = board.value.relationTypes.find((t) => t.id === r.typeId)
-    // Plain links have no label; the layout keeps room for every other label.
-    return { from: r.from, to: r.to, labelWidth: type && !type.plain ? measureLabel(type.canonical) : 0 }
+const loose = computed(() => new Set(looseNotes(board.value, store.links.value).map((n) => n.id)))
+
+// A note on another board that a note here links to is drawn here as a ghost,
+// once per far note, joined to the graph by the cross-board link.
+const ghostId = (far: NoteRef) => `ghost:${far.boardId}:${far.noteId}`
+const ghosts = computed(() => {
+  const seen = new Map<string, { id: string; text: string; boardName: string; far: NoteRef }>()
+  for (const c of store.crossLinks.value) {
+    const id = ghostId(c.far)
+    if (!seen.has(id)) seen.set(id, { id, text: c.text ?? (c.loaded ? '(deleted note)' : '…'), boardName: c.boardName, far: c.far })
+  }
+  return [...seen.values()]
+})
+const crossEdges = computed(() =>
+  store.crossLinks.value.map((c) => {
+    const ghost = ghostId(c.far)
+    return { id: c.link.id, from: c.fromHere ? c.noteId : ghost, to: c.fromHere ? ghost : c.noteId, noteId: c.noteId, type: c.link.type }
   }),
+)
+
+const graph = computed(() => ({
+  nodes: [...board.value.notes.filter((n) => !loose.value.has(n.id)).map((n) => n.id), ...ghosts.value.map((g) => g.id)],
+  edges: [
+    ...board.value.relations.map((r) => {
+      const type = board.value.relationTypes.find((t) => t.id === r.typeId)
+      // Plain links have no label; the layout keeps room for every other label.
+      return { from: r.from, to: r.to, labelWidth: type && !type.plain ? measureLabel(type.canonical) : 0 }
+    }),
+    ...crossEdges.value.map((e) => ({ from: e.from, to: e.to, labelWidth: e.type.plain ? 0 : measureLabel(e.type.canonical) })),
+  ],
 }))
 // Roots are bold, and bold text is wider, so they are known before measuring.
 const sizes = computed(() => {
   const roots = clusterRoots(graph.value)
-  return Object.fromEntries(board.value.notes.map((n) => [n.id, measureNote(n.text, roots.has(n.id))]))
+  return Object.fromEntries([
+    ...board.value.notes.map((n) => [n.id, measureNote(n.text, roots.has(n.id))]),
+    ...ghosts.value.map((g) => [g.id, measureNote(g.text, false)]),
+  ])
 })
 const sizeOf = (id: NoteId): Size => sizes.value[id] ?? DEFAULT_LAYOUT.defaultSize
 const layout = computed(() => layoutClusters({ ...graph.value, sizes: sizes.value }))
@@ -159,6 +184,19 @@ async function showTodo(ref: TodoRef) {
   }
   await nextTick()
   if (board.value.notes.some((n) => n.id === ref.noteId)) showNote(ref.noteId)
+}
+
+/** Opens the board a ghost is on, at its note. */
+async function openGhost(far: NoteRef) {
+  editing.value = null
+  if (!(await store.open(far.boardId))) return
+  onSwitched()
+  fitted = far.boardId
+  await nextTick()
+  const p = target.value[far.noteId]
+  if (p) cam.set(cam.centring(p))
+  highlighted.value = new Set([far.noteId])
+  window.setTimeout(() => (highlighted.value = new Set()), 2000)
 }
 
 /** Another board is open: nothing marked or edited carries over. */
@@ -330,6 +368,8 @@ onBeforeUnmount(() => {
       :positions="shown"
       :sizes="sizes"
       :roots="layout.roots"
+      :ghosts="ghosts"
+      :cross-edges="crossEdges"
       :inbox="inbox ? { box: inbox.box, count: loose.size, title: isInbox(board) ? 'Unsorted' : 'Inbox' } : null"
       :fresh="fresh"
       :highlighted="marked"
@@ -339,6 +379,7 @@ onBeforeUnmount(() => {
       :cam="cam"
       @open-note="openNote"
       @open-relation="openRelation"
+      @open-ghost="openGhost"
       @back-to-bar="focusBar"
       @background-down="closeEditor"
     />
