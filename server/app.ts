@@ -11,6 +11,8 @@ import { isBoardId, type BoardFolder } from './boardFolder.ts'
  *   GET    /api/boards/:id  → 200 board JSON, or 404
  *   PUT    /api/boards/:id  → 204 after the board is written (its `id` must match)
  *   DELETE /api/boards/:id  → 204, or 404; 409 for the built-in Inbox board
+ *   GET    /api/links       → 200 the cross-board links (an empty set when none are stored)
+ *   PUT    /api/links       → 204 after the links are written
  *
  * Every response carries `X-Chevron-Api`, so the app can tell this API's
  * answers from a dev proxy's error page when the API isn't running.
@@ -39,6 +41,21 @@ async function handle(boards: BoardFolder, req: IncomingMessage, res: ServerResp
     return send(res, 200, await boards.list())
   }
 
+  if (url.pathname === '/api/links') {
+    if (req.method === 'GET') {
+      const json = await boards.readLinks()
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(json ?? JSON.stringify({ schemaVersion: 1, links: [] }))
+    }
+    if (req.method !== 'PUT') return notAllowed(res, 'GET, PUT')
+    const data = await readJson(req, res)
+    if (data === undefined) return
+    if (!Array.isArray((data as { links?: unknown }).links)) return send(res, 400, { error: 'Not a set of links' })
+    await boards.writeLinks(JSON.stringify(data, null, 2) + '\n')
+    res.writeHead(204)
+    return res.end()
+  }
+
   const match = /^\/api\/boards\/([^/]+)$/.exec(url.pathname)
   if (!match) return send(res, 404, { error: 'Not found' })
   const id = decodeURIComponent(match[1]!)
@@ -52,14 +69,8 @@ async function handle(boards: BoardFolder, req: IncomingMessage, res: ServerResp
   }
 
   if (req.method === 'PUT') {
-    const body = await readBody(req)
-    if (body === null) return send(res, 413, { error: 'Board too large' })
-    let data: unknown
-    try {
-      data = JSON.parse(body)
-    } catch {
-      return send(res, 400, { error: 'Invalid JSON' })
-    }
+    const data = await readJson(req, res)
+    if (data === undefined) return
     if (typeof data !== 'object' || data === null || typeof (data as { schemaVersion?: unknown }).schemaVersion !== 'number')
       return send(res, 400, { error: 'Not a board' })
     if ((data as { id?: unknown }).id !== id) return send(res, 400, { error: 'Board id does not match the URL' })
@@ -76,6 +87,19 @@ async function handle(boards: BoardFolder, req: IncomingMessage, res: ServerResp
   }
 
   notAllowed(res, 'GET, PUT, DELETE')
+}
+
+/** The parsed JSON body, or undefined after answering 413 or 400. */
+async function readJson(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
+  const body = await readBody(req)
+  if (body === null) return void send(res, 413, { error: 'Too large' })
+  try {
+    const data: unknown = JSON.parse(body)
+    if (typeof data === 'object' && data !== null) return data
+  } catch {
+    // answered below
+  }
+  send(res, 400, { error: 'Invalid JSON' })
 }
 
 function notAllowed(res: ServerResponse, allow: string) {

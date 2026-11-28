@@ -1,4 +1,4 @@
-import { SCHEMA_VERSION, type Board } from '../domain'
+import { LINKS_SCHEMA_VERSION, SCHEMA_VERSION, type Board, type CrossLinks } from '../domain'
 import { RepositoryError, type BoardSummary } from './BoardRepository'
 
 /**
@@ -46,6 +46,27 @@ export function parseSummaries(data: unknown): BoardSummary[] {
     data.every((b) => isObject(b) && typeof b.id === 'string' && typeof b.name === 'string' && typeof b.updatedAt === 'string')
   if (!ok) throw new RepositoryError('The board list is malformed.')
   return data as BoardSummary[]
+}
+
+/** The cross-board links from the API, checked. */
+export function parseLinks(data: unknown): CrossLinks {
+  const ref = (r: unknown) => isObject(r) && typeof r.boardId === 'string' && typeof r.noteId === 'string'
+  const ok =
+    isObject(data) &&
+    data.schemaVersion === LINKS_SCHEMA_VERSION &&
+    Array.isArray(data.links) &&
+    data.links.every(
+      (l) =>
+        isObject(l) &&
+        typeof l.id === 'string' &&
+        isObject(l.type) &&
+        typeof l.type.canonical === 'string' &&
+        typeof l.type.inverse === 'string' &&
+        ref(l.from) &&
+        ref(l.to),
+    )
+  if (!ok) throw new RepositoryError('The cross-board links are malformed.')
+  return data as unknown as CrossLinks
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

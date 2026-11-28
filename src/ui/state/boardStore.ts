@@ -7,8 +7,21 @@ import {
   DomainError,
   INBOX_ID,
   isInbox,
+  addCrossLink,
+  emptyLinks,
+  linksOfNote,
+  linksOnBoard,
   moveNote,
+  otherEnd,
+  relationTypeById,
+  removeCrossLink,
+  removeLinksOfBoard,
+  removeLinksOfNote,
   splitLabels,
+  typeOf,
+  type CrossLink,
+  type CrossLinks,
+  type NoteRef,
   renameBoard,
   deleteNote,
   deleteRelation,
@@ -51,6 +64,11 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   const saveError = ref<string | null>(null)
   /** Notes on the Inbox board, wherever you are. */
   const inboxCount = ref(0)
+  /** Every cross-board link, saved as one file of its own. */
+  const links = shallowRef<CrossLinks>(emptyLinks())
+  /** Other boards as last loaded, for the notes cross-board links point to. */
+  const others = shallowRef(new Map<BoardId, Board>())
+  let linksSaving: Promise<void> = Promise.resolve()
 
   let saving: Promise<void> | null = null
   let dirty = false
@@ -61,8 +79,56 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     return new Set(board.value.notes.filter((n) => !saved.has(n.id)).map((n) => n.id))
   })
 
+  function remember(b: Board) {
+    others.value = new Map(others.value).set(b.id, b)
+  }
+
+  /** A board for reading its notes: the open one, a cached one, or loaded. */
+  async function boardFor(id: BoardId): Promise<Board> {
+    if (id === board.value.id) return board.value
+    const hit = others.value.get(id)
+    if (hit) return hit
+    const b = await repo.load(id)
+    remember(b)
+    return b
+  }
+
+  /** Loads the boards the open board's cross-board links point to. */
+  async function loadLinkedBoards() {
+    const id = board.value.id
+    const ids = new Set(linksOnBoard(links.value, id).map((l) => otherEnd(l, id).boardId))
+    for (const other of ids) {
+      if (others.value.has(other)) continue
+      try {
+        await boardFor(other)
+      } catch (e) {
+        // A board that is gone just shows its links as missing.
+        if (!(e instanceof BoardNotFoundError)) console.error(e)
+      }
+    }
+  }
+
+  /** Saves the links; saves run one after the other, in order. */
+  function setLinks(next: CrossLinks): Promise<void> {
+    links.value = next
+    const run = async () => {
+      saveState.value = 'saving'
+      try {
+        await repo.saveLinks(next)
+        if (!saving) saveState.value = 'saved'
+      } catch (e) {
+        saveState.value = 'failed'
+        saveError.value = e instanceof Error ? e.message : String(e)
+        throw e
+      }
+    }
+    linksSaving = linksSaving.then(run, run)
+    return linksSaving
+  }
+
   /** Shows a board that is now loaded or new. */
   function show(b: Board, saved: boolean) {
+    remember(b)
     board.value = b
     lastSaved.value = saved ? b : null
     saveState.value = 'saved'
@@ -106,12 +172,14 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     loadState.value = 'loading'
     loadError.value = null
     try {
+      links.value = await repo.loadLinks()
       const inbox = await loadInbox()
       inboxCount.value = inbox.notes.length
       boards.value = await repo.list()
       if (!boards.value.some((s) => s.id === INBOX_ID)) boards.value = [...boards.value, { id: INBOX_ID, name: inbox.name, updatedAt: ctx.now() }]
       const id = boards.value.find((s) => s.id === preferredId)?.id ?? latestTopic()
       show(id === INBOX_ID ? inbox : await repo.load(id!), true)
+      void loadLinkedBoards()
     } catch (e) {
       failLoad(e)
     }
@@ -133,6 +201,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     loadError.value = null
     try {
       show(await repo.load(id), true)
+      void loadLinkedBoards()
     } catch (e) {
       if (e instanceof BoardNotFoundError) boards.value = boards.value.filter((s) => s.id !== id)
       failLoad(e)
@@ -163,6 +232,10 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       return
     }
     boards.value = boards.value.filter((s) => s.id !== id)
+    const others2 = new Map(others.value)
+    others2.delete(id)
+    others.value = others2
+    if (linksOnBoard(links.value, id).length) void setLinks(removeLinksOfBoard(links.value, id))
     await open(latestTopic())
   }
 
@@ -180,6 +253,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     }
     const r = applyChain(await repo.load(INBOX_ID), plan, ctx)
     await repo.save(r.board)
+    remember(r.board)
     touchSummary(r.board)
     // Keep the open board first in the list.
     touchSummary(board.value)
@@ -187,17 +261,65 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   }
 
   /**
-   * Moves a note from the open board to another one, into that board's
-   * inbox. The target is saved first, so a failure never loses the note.
-   * Returns how many relations had to stay behind.
+   * Moves a note from the open board to another one. Its relations become
+   * cross-board links (see `moveNote`). Saved in an order that never loses
+   * anything: the target, then the links, then this board. Returns how many
+   * relations became cross-board links.
    */
   async function moveNoteTo(id: NoteId, targetId: BoardId): Promise<number> {
     if (!(await settle())) throw new DomainError('This board isn’t saved yet. Retry the save first.')
-    const r = moveNote(board.value, await repo.load(targetId), id)
+    const target = await repo.load(targetId)
+    const r = moveNote(board.value, target, id, links.value, ctx)
     await repo.save(r.target)
+    remember(r.target)
     touchSummary(r.target)
+    await setLinks(r.links)
     change(r.source)
-    return r.droppedRelations
+    return r.linked
+  }
+
+  /* ---------- cross-board links ---------- */
+
+  /** The open board's cross-board links, each with what is known of its far end. */
+  const crossLinks = computed(() => {
+    const b = board.value
+    return linksOnBoard(links.value, b.id).flatMap((link) => {
+      const fromHere = link.from.boardId === b.id
+      const here = fromHere ? link.from : link.to
+      if (!b.notes.some((n) => n.id === here.noteId)) return []
+      const far = otherEnd(link, b.id)
+      const farBoard = others.value.get(far.boardId)
+      const farNote = farBoard?.notes.find((n) => n.id === far.noteId)
+      return [
+        {
+          link,
+          noteId: here.noteId,
+          fromHere,
+          far,
+          boardName: farBoard?.name ?? boards.value.find((s) => s.id === far.boardId)?.name ?? '…',
+          /** Null while the far board loads, or when its note is gone. */
+          text: farNote?.text ?? null,
+          loaded: !!farBoard,
+        },
+      ]
+    })
+  })
+
+  /**
+   * Links a note on the open board to a note on another board, with one of
+   * this board's relation types (`canonical` false: the inverse name).
+   */
+  async function linkAcross(noteId: NoteId, far: NoteRef, typeId: string, canonical: boolean): Promise<CrossLink | null> {
+    const type = relationTypeById(board.value, typeId)
+    if (!type) throw new DomainError('Unknown relation type.')
+    const here = { boardId: board.value.id, noteId }
+    const r = addCrossLink(links.value, here, far, typeOf(type), canonical, ctx)
+    if (r.link) await setLinks(r.links)
+    return r.link
+  }
+
+  function unlinkAcross(id: string): Promise<void> {
+    return setLinks(removeCrossLink(links.value, id))
   }
 
   function save(): Promise<void> {
@@ -227,6 +349,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   }
 
   function change(next: Board) {
+    remember(next)
     board.value = next
     touchSummary(next)
     void save()
@@ -247,6 +370,13 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     deleteOpenBoard,
     capture,
     moveNoteTo,
+    links: computed(() => links.value),
+    crossLinks,
+    boardFor,
+    linkAcross,
+    unlinkAcross,
+    /** Resolves when the links are saved. */
+    whenLinksSaved: () => linksSaving.catch(() => {}),
     renameBoard(name: string) {
       change(renameBoard(board.value, name))
     },
@@ -272,6 +402,8 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       change(setNoteLabels(board.value, id, labels))
     },
     deleteNote(id: NoteId) {
+      const ref = { boardId: board.value.id, noteId: id }
+      if (linksOfNote(links.value, ref).length) void setLinks(removeLinksOfNote(links.value, ref))
       change(deleteNote(board.value, id))
     },
     setRelationType(id: RelationId, typeId: RelationTypeId) {

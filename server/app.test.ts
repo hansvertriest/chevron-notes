@@ -29,6 +29,19 @@ afterEach(async () => {
 })
 
 describe('local API', () => {
+  it('stores cross-board links in their own file, outside the board list', async () => {
+    const repo = new HttpBoardRepository(base)
+    expect(await repo.loadLinks()).toEqual({ schemaVersion: 1, links: [] })
+    const links = {
+      schemaVersion: 1 as const,
+      links: [{ id: 'l1', type: { canonical: '->', inverse: '->', tone: 'neutral' as const, plain: true }, from: { boardId: 'a', noteId: 'x' }, to: { boardId: 'b', noteId: 'y' }, createdAt: '2026-01-01T00:00:00.000Z' }],
+    }
+    await repo.saveLinks(links)
+    expect(await repo.loadLinks()).toEqual(links)
+    expect(JSON.parse(await readFile(join(folder.dir, 'cross-board.links.json'), 'utf8'))).toEqual(links)
+    expect(await repo.list()).toEqual([])
+  })
+
   it('refuses to delete the Inbox board', async () => {
     const res = await fetch(`${base}/boards/inbox`, { method: 'DELETE' })
     expect(res.status).toBe(409)

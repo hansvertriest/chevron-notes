@@ -15,11 +15,18 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/
 export const isBoardId = (id: string) => ID.test(id)
 
 /**
+ * Cross-board links, in one file next to the boards. The dot keeps it out
+ * of the board list, since board ids can't contain one.
+ */
+export const LINKS_FILE = 'cross-board.links.json'
+
+/**
  * All boards, one JSON file each: `<dir>/<id>.json`. Each file is written
  * through its own `BoardFile`, so saves to one board never wait on another.
  */
 export class BoardFolder {
   private readonly files = new Map<string, BoardFile>()
+  private linksFile: BoardFile | null = null
 
   readonly dir: string
 
@@ -57,6 +64,19 @@ export class BoardFolder {
       }
     }
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  private links(): BoardFile {
+    return (this.linksFile ??= new BoardFile(join(this.dir, LINKS_FILE)))
+  }
+
+  /** The cross-board links as stored, or null when there are none yet. */
+  readLinks(): Promise<string | null> {
+    return this.links().read()
+  }
+
+  writeLinks(json: string): Promise<void> {
+    return this.links().write(json)
   }
 
   read(id: string): Promise<string | null> {

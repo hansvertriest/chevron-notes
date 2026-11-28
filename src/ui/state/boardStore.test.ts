@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createBoard, INBOX_ID, type Board } from '../../domain'
+import { createBoard, emptyLinks, INBOX_ID, type Board, type CrossLinks } from '../../domain'
 import { testContext } from '../../domain/testing'
 import { BoardNotFoundError, RepositoryUnavailableError, type BoardRepository } from '../../storage'
 import { createBoardStore } from './boardStore'
@@ -27,6 +27,14 @@ class FakeRepo implements BoardRepository {
   }
   async delete(id: string) {
     this.stored.delete(id)
+  }
+  links: CrossLinks = emptyLinks()
+  async loadLinks() {
+    return this.links
+  }
+  async saveLinks(links: CrossLinks) {
+    await Promise.resolve()
+    this.links = links
   }
   /** The one board that isn't the Inbox. */
   get only() {
@@ -186,5 +194,45 @@ describe('boardStore', () => {
     expect(repo.inbox?.notes).toEqual([])
     expect(repo.stored.get(topic)?.notes.map((n) => n.text)).toEqual(['idea'])
     expect(store.inboxCount.value).toBe(0)
+  })
+
+  it('moves a linked note and keeps its relations as cross-board links', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    await store.open(INBOX_ID)
+    store.addChain({ nodes: [{ kind: 'new', text: 'a' }, { kind: 'new', text: 'b' }], links: [{ typeId: 'blocked-by', canonical: true }] })
+    await store.whenSaved()
+    const b = store.board.value.notes.find((n) => n.text === 'b')!
+    expect(await store.moveNoteTo(b.id, topic)).toBe(1)
+    await store.whenSaved()
+    expect(repo.inbox?.relations).toEqual([])
+    expect(repo.links.links).toHaveLength(1)
+    expect(repo.links.links[0]!.to).toEqual({ boardId: topic, noteId: b.id })
+    // Seen from the Inbox: a's link to b on the topic board.
+    expect(store.crossLinks.value.map((c) => [c.boardName, c.text])).toEqual([['Topic', 'b']])
+  })
+
+  it('links across boards, unlinks, and drops links with a deleted note', async () => {
+    const { repo, store } = await withTopic()
+    const topic = store.board.value.id
+    store.addChain({ nodes: [{ kind: 'new', text: 'here' }], links: [] })
+    await store.whenSaved()
+    await store.capture('there')
+    const there = repo.inbox!.notes[0]!
+    const here = store.board.value.notes[0]!
+    const link = await store.linkAcross(here.id, { boardId: INBOX_ID, noteId: there.id }, 'answered-by', false)
+    expect(link!.from).toEqual({ boardId: INBOX_ID, noteId: there.id })
+    await store.whenLinksSaved()
+    expect(repo.links.links).toHaveLength(1)
+    expect(store.crossLinks.value[0]!.noteId).toBe(here.id)
+
+    await store.unlinkAcross(link!.id)
+    expect(repo.links.links).toEqual([])
+
+    await store.linkAcross(here.id, { boardId: INBOX_ID, noteId: there.id }, 'plain', true)
+    store.deleteNote(here.id)
+    await store.whenLinksSaved()
+    expect(repo.links.links).toEqual([])
+    expect(store.board.value.id).toBe(topic)
   })
 })
