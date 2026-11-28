@@ -54,6 +54,7 @@ npm run typecheck
 | `Tab` | empty bar | go to the notes |
 | `↵` / `⌫` | note | edit / delete (asks again when relations go too) |
 | `/` `Esc` | anywhere | back to the bar |
+| `Alt+G` | anywhere | sketch pad |
 
 Drag to pan, scroll to zoom.
 
