@@ -5,7 +5,9 @@ import {
   emptyLinks,
   linksOfNote,
   linksOnBoard,
+  graphOf,
   moveNote,
+  moveNotes,
   otherEnd,
   removeLinksOfBoard,
   removeLinksOfNote,
@@ -123,3 +125,34 @@ describe('moveNote', () => {
     expect(() => moveNote(a, createBoard(ctx), 'nope', emptyLinks(), ctx)).toThrow(DomainError)
   })
 })
+
+describe('moving a whole graph', () => {
+  it('finds the note’s graph on its board', () => {
+    let a = board('A', 'p', 'q', 'r')
+    a = applyChain(a, { nodes: [{ kind: 'new', text: 'alone' }], links: [] }, ctx).board
+    expect(graphOf(a, ref(a, 'q').noteId).length).toBe(3)
+    expect(graphOf(a, ref(a, 'alone').noteId)).toEqual([ref(a, 'alone').noteId])
+  })
+
+  it('keeps relations inside the graph as relations and links the rest across', () => {
+    const a = board('A', 'p', 'q', 'r') // p -> q -> r
+    const ids = [ref(a, 'p').noteId, ref(a, 'q').noteId] // r stays
+    const b = createBoard(ctx, 'B')
+    const r = moveNotes(a, b, ids, emptyLinks(), ctx)
+    expect(r.target.notes.map((n) => n.text)).toEqual(['p', 'q'])
+    expect(r.target.relations.map((x) => [x.typeId, x.from, x.to])).toEqual([['blocked-by', ref(a, 'p').noteId, ref(a, 'q').noteId]])
+    expect(r.linked).toBe(1)
+    expect(r.links.links.map((l) => [l.from.boardId, l.to.boardId])).toEqual([[b.id, a.id]])
+    expect(r.source.notes.map((n) => n.text)).toEqual(['r'])
+    expect(r.source.relations).toEqual([])
+  })
+
+  it('moves a whole graph with no links left behind', () => {
+    const a = board('A', 'p', 'q', 'r')
+    const r = moveNotes(a, createBoard(ctx, 'B'), graphOf(a, ref(a, 'q').noteId), emptyLinks(), ctx)
+    expect(r.target.relations).toHaveLength(2)
+    expect(r.links.links).toEqual([])
+    expect(r.source.notes).toEqual([])
+  })
+})
+

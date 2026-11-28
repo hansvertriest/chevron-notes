@@ -1,5 +1,5 @@
 import { DomainError, noteById, relationTypeById, type Context } from './board'
-import { LABELS, type Board, type BoardId, type Note, type NoteId, type Relation, type RelationType } from './types'
+import { LABELS, type Board, type BoardId, type NoteId, type Relation, type RelationType } from './types'
 
 /**
  * Links between notes on different boards. They live outside the boards, in
@@ -90,14 +90,31 @@ export function removeLinksOfBoard(links: CrossLinks, boardId: BoardId): CrossLi
   return { ...links, links: links.links.filter((l) => l.from.boardId !== boardId && l.to.boardId !== boardId) }
 }
 
-/* ---------- moving a note to another board ---------- */
+/* ---------- moving notes to another board ---------- */
+
+/** The note's graph on its board: every note reachable through relations, the note first. */
+export function graphOf(board: Board, id: NoteId): NoteId[] {
+  const seen = new Set([id])
+  const queue = [id]
+  while (queue.length) {
+    const n = queue.shift()!
+    for (const r of board.relations) {
+      const other = r.from === n ? r.to : r.to === n ? r.from : null
+      if (other && !seen.has(other)) {
+        seen.add(other)
+        queue.push(other)
+      }
+    }
+  }
+  return [...seen]
+}
 
 export interface MoveResult {
   source: Board
   target: Board
   links: CrossLinks
-  /** The note on the target: the moved one, or one that already had its text. */
-  noteId: NoteId
+  /** Where each moved note is on the target: itself, or a note that already had its text. */
+  moved: Map<NoteId, NoteId>
   /** Relations on the source that became cross-board links. */
   linked: number
 }
@@ -105,78 +122,96 @@ export interface MoveResult {
 const norm = (text: string) => text.trim().toLowerCase()
 
 /**
- * Moves a note to another board. Nothing is lost:
+ * Moves notes to another board, one note or a whole graph. Nothing is lost:
  *
- * - its relations on the source become cross-board links to the notes they
- *   pointed to;
- * - its cross-board links follow it; one that now joins two notes on the
- *   target becomes a normal relation there (adding the relation type when
- *   the target doesn't have it).
+ * - relations between moved notes come along as relations;
+ * - relations from a moved note to one that stays become cross-board links;
+ * - cross-board links follow their notes, and one that now joins two notes
+ *   on the target becomes a normal relation there.
  *
- * A note with the same text on the target is reused and gets this note's labels.
+ * A relation type the target doesn't have is added to it. A note with the
+ * same text on the target is reused and gets the moved note's labels.
  */
-export function moveNote(source: Board, target: Board, id: NoteId, links: CrossLinks, ctx: Context): MoveResult {
-  if (source.id === target.id) throw new DomainError('The note is already on this board.')
-  const note = noteById(source, id)
-  if (!note) throw new DomainError('That note no longer exists.')
+export function moveNotes(source: Board, target: Board, ids: readonly NoteId[], links: CrossLinks, ctx: Context): MoveResult {
+  if (source.id === target.id) throw new DomainError('Already on this board.')
+  if (!ids.length) throw new DomainError('Nothing to move.')
+  const set = new Set(ids)
 
-  // 1. The note on the target.
-  const existing = target.notes.find((n) => norm(n.text) === norm(note.text))
-  let notes: Note[]
-  let noteId: NoteId
-  if (existing) {
-    noteId = existing.id
-    const labels = LABELS.filter((l) => existing.labels?.includes(l) || note.labels?.includes(l))
-    notes = target.notes.map((n) => (n.id === existing.id && labels.length ? { ...n, labels } : n))
-  } else {
-    noteId = target.notes.some((n) => n.id === note.id) ? ctx.newId() : note.id
-    notes = [...target.notes, { ...note, id: noteId }]
+  // 1. The notes on the target.
+  let notes = [...target.notes]
+  const moved = new Map<NoteId, NoteId>()
+  for (const id of ids) {
+    const note = noteById(source, id)
+    if (!note) throw new DomainError('That note no longer exists.')
+    const existing = notes.find((n) => norm(n.text) === norm(note.text))
+    if (existing) {
+      const labels = LABELS.filter((l) => existing.labels?.includes(l) || note.labels?.includes(l))
+      if (labels.length) notes = notes.map((n) => (n.id === existing.id ? { ...n, labels } : n))
+      moved.set(id, existing.id)
+    } else {
+      const noteId = notes.some((n) => n.id === note.id) ? ctx.newId() : note.id
+      notes.push({ ...note, id: noteId })
+      moved.set(id, noteId)
+    }
   }
-  const was: NoteRef = { boardId: source.id, noteId: id }
-  const now: NoteRef = { boardId: target.id, noteId }
-  const moved = (ref: NoteRef) => (same(ref, was) ? now : ref)
+  const to = (ref: NoteRef): NoteRef =>
+    ref.boardId === source.id && set.has(ref.noteId) ? { boardId: target.id, noteId: moved.get(ref.noteId)! } : ref
 
-  // 2. Its relations on the source become cross-board links.
-  const mine = source.relations.filter((r) => r.from === id || r.to === id)
-  let next = links
-  for (const r of mine) {
-    const type = relationTypeById(source, r.typeId)
-    if (!type) continue
-    const at = (n: NoteId): NoteRef => (n === id ? now : { boardId: source.id, noteId: n })
-    next = addCrossLink(next, at(r.from), at(r.to), typeOf(type), true, ctx).links
-  }
-
-  // 3. Its cross-board links follow it; those now within the target become relations.
+  // Relations that end up within the target, with the target's own types.
   let relationTypes = target.relationTypes
   const relations: Relation[] = [...target.relations]
+  const relate = (type: CrossLinkType, from: NoteId, toId: NoteId, createdAt: string) => {
+    if (from === toId) return
+    let t = relationTypes.find((x) => x.canonical === type.canonical && x.inverse === type.inverse)
+    if (!t) {
+      t = { id: ctx.newId(), ...type }
+      relationTypes = [...relationTypes, t]
+    }
+    const typeId = t.id
+    if (!relations.some((r) => r.typeId === typeId && r.from === from && r.to === toId))
+      relations.push({ id: ctx.newId(), typeId, from, to: toId, createdAt })
+  }
+
+  // 2. Relations on the source that touch a moved note.
+  let next = links
+  let linked = 0
+  for (const r of source.relations) {
+    if (!set.has(r.from) && !set.has(r.to)) continue
+    const type = relationTypeById(source, r.typeId)
+    if (!type) continue
+    const from = to({ boardId: source.id, noteId: r.from })
+    const end = to({ boardId: source.id, noteId: r.to })
+    if (from.boardId === target.id && end.boardId === target.id) relate(typeOf(type), from.noteId, end.noteId, r.createdAt)
+    else {
+      next = addCrossLink(next, from, end, typeOf(type), true, ctx).links
+      linked++
+    }
+  }
+
+  // 3. Cross-board links follow their notes; those now within the target become relations.
   const kept: CrossLink[] = []
   for (const l of next.links) {
-    const from = moved(l.from)
-    const to = moved(l.to)
-    if (from.boardId !== target.id || to.boardId !== target.id) {
-      kept.push(from === l.from && to === l.to ? l : { ...l, from, to })
-      continue
-    }
-    if (from.noteId === to.noteId) continue
-    let type = relationTypes.find((t) => t.canonical === l.type.canonical && t.inverse === l.type.inverse)
-    if (!type) {
-      type = { id: ctx.newId(), ...l.type }
-      relationTypes = [...relationTypes, type]
-    }
-    const typeId = type.id
-    if (!relations.some((r) => r.typeId === typeId && r.from === from.noteId && r.to === to.noteId))
-      relations.push({ id: ctx.newId(), typeId, from: from.noteId, to: to.noteId, createdAt: l.createdAt })
+    const from = to(l.from)
+    const end = to(l.to)
+    if (from.boardId === target.id && end.boardId === target.id) relate(l.type, from.noteId, end.noteId, l.createdAt)
+    else kept.push(from === l.from && end === l.to ? l : { ...l, from, to: end })
   }
 
   return {
     source: {
       ...source,
-      notes: source.notes.filter((n) => n.id !== id),
-      relations: source.relations.filter((r) => r.from !== id && r.to !== id),
+      notes: source.notes.filter((n) => !set.has(n.id)),
+      relations: source.relations.filter((r) => !set.has(r.from) && !set.has(r.to)),
     },
     target: { ...target, notes, relations, relationTypes },
     links: { ...next, links: kept },
-    noteId,
-    linked: mine.length,
+    moved,
+    linked,
   }
+}
+
+/** Moves one note; see `moveNotes`. */
+export function moveNote(source: Board, target: Board, id: NoteId, links: CrossLinks, ctx: Context) {
+  const r = moveNotes(source, target, [id], links, ctx)
+  return { ...r, noteId: r.moved.get(id)! }
 }
