@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { isInbox, looseNotes, type ChainResult, type NoteId, type NoteRef, type RelationId } from '../domain'
-import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, layoutInbox, type Point, type Size } from '../layout'
+import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, layoutInbox, layoutTodoSection, type Bounds, type Point, type Size } from '../layout'
 import type { BoardRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
 import BoardCanvas from './canvas/BoardCanvas.vue'
+import TodoSection from './canvas/TodoSection.vue'
 import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
 import BoardOverlay from './chrome/BoardOverlay.vue'
@@ -15,7 +16,6 @@ import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
 import Sketch from './chrome/Sketch.vue'
 import QuickCapture from './chrome/QuickCapture.vue'
-import TodoOverview from './chrome/TodoOverview.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
@@ -71,11 +71,35 @@ const sizes = computed(() => {
 })
 const sizeOf = (id: NoteId): Size => sizes.value[id] ?? DEFAULT_LAYOUT.defaultSize
 const layout = computed(() => layoutClusters({ ...graph.value, sizes: sizes.value }))
-const inbox = computed(() => {
+const graphBounds = computed(() => {
   const g = layout.value.positions
-  const graphBounds = boundsOf(Object.keys(g).map((id) => ({ at: g[id]!, size: sizeOf(id) })))
-  return layoutInbox([...loose.value], sizes.value, graphBounds)
+  return boundsOf(Object.keys(g).map((id) => ({ at: g[id]!, size: sizeOf(id) })))
 })
+
+// The home page: on the Inbox board, every TODO on every board, as a section
+// below the graph and above the unsorted notes.
+const todoGroups = computed(() =>
+  isInbox(board.value)
+    ? store.allBoards.value
+        .map((b) => ({ id: b.id, name: b.name, inbox: isInbox(b), todos: b.notes.filter((n) => n.labels?.includes('todo')) }))
+        .filter((g) => g.todos.length)
+        // The Inbox first, then the boards with the most to do.
+        .sort((a, b) => Number(b.inbox) - Number(a.inbox) || b.todos.length - a.todos.length)
+    : [],
+)
+const todoSection = computed(() =>
+  isInbox(board.value)
+    ? layoutTodoSection(todoGroups.value.map((g) => ({ id: g.id, count: g.todos.length })), graphBounds.value)
+    : null,
+)
+watch([() => board.value.id, store.loadState], ([, state]) => {
+  if (state === 'ready' && isInbox(board.value)) void store.loadAllBoards()
+})
+
+const union = (a: Bounds | null, b: Bounds | null): Bounds | null =>
+  a && b ? { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) } : (a ?? b)
+
+const inbox = computed(() => layoutInbox([...loose.value], sizes.value, union(graphBounds.value, todoSection.value?.box ?? null)))
 const target = computed(() => ({ ...layout.value.positions, ...inbox.value?.positions }))
 const shown = useAnimatedPositions(target)
 const cam = useCamera()
@@ -85,17 +109,20 @@ function boundsFor(ids: readonly NoteId[]) {
 }
 
 // Fit the whole board once it has loaded and the canvas has a size, and again
-// each time another board opens.
+// each time another board opens. On the home page, fit again once the TODO
+// section has cards, since the other boards load after the Inbox does.
 let fitted: string | null = null
 watch(
-  [store.loadState, () => cam.viewport.value.width, () => board.value.id],
-  ([state, width, id]) => {
-    if (fitted === id || state !== 'ready' || !width) return
-    fitted = id
-    const b = boundsFor(board.value.notes.map((n) => n.id))
+  [store.loadState, () => cam.viewport.value.width, () => board.value.id, () => todoGroups.value.length > 0],
+  ([state, width, id, todos]) => {
+    const key = `${id}:${todos}`
+    if (fitted === key || state !== 'ready' || !width) return
+    fitted = key
+    const b = union(boundsFor(board.value.notes.map((n) => n.id)), todoSection.value?.box ?? null)
     cam.set(b ? cam.fitting(b) : { x: 0, y: 0, s: 1 })
   },
 )
+
 
 /* ---------- which board: kept in the URL, as #<board id> ---------- */
 const idFromHash = () => decodeURIComponent(location.hash.slice(1)) || null
@@ -114,15 +141,12 @@ async function openBoard(id: string) {
   if (await store.open(id)) onSwitched()
 }
 
-/** The home page's TODO overview, on the Inbox board. */
-const homeOpen = ref(true)
-
 /** Opens the board a note is on, at that note: a ghost, or a card on the home page. */
 async function openGhost(far: NoteRef) {
   editing.value = null
   if (!(await store.open(far.boardId))) return
   onSwitched()
-  fitted = far.boardId
+  fitted = `${far.boardId}:${todoGroups.value.length > 0}`
   await nextTick()
   const p = target.value[far.noteId]
   if (p) cam.set(cam.centring(p))
@@ -290,7 +314,11 @@ onBeforeUnmount(() => {
       @open-ghost="openGhost"
       @back-to-bar="focusBar"
       @background-down="closeEditor"
-    />
+    >
+      <template #world>
+        <TodoSection v-if="todoSection" :layout="todoSection" :groups="todoGroups" @show="openGhost" @open-board="openBoard" />
+      </template>
+    </BoardCanvas>
 
     <BoardOverlay
       :load="store.loadState.value"
@@ -302,13 +330,6 @@ onBeforeUnmount(() => {
     <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
     <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
     <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
-    <TodoOverview
-      v-if="store.loadState.value === 'ready' && isInbox(board)"
-      :open="homeOpen"
-      @toggle="homeOpen = !homeOpen"
-      @show="openGhost"
-      @open-board="openBoard"
-    />
     <QuickCapture :open="capturing" @toggle="capturing = !capturing" />
 
     <NoteEditor

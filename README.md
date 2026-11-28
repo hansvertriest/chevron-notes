@@ -50,9 +50,9 @@ you know where they go:
 
 - **The Inbox board** is the home page: the app opens on it unless the URL names
   another board. It is built in, always first in the board list, and can't be
-  renamed or deleted. On it, *TODOs everywhere* shows every open TODO on every
-  board as cards, grouped per board: tap a card to open it on its board, or
-  *Done* to close it. The round `+` at the bottom right (Alt+N) adds a note
+  renamed or deleted. On the board itself, above the unsorted notes, a TODO
+  section shows every open TODO on every board as cards, grouped per board:
+  tap a card to open it on its board, or *Done* to close it. The round `+` at the bottom right (Alt+N) adds a note
   to it from any board.
 - **Every board's inbox** is a dashed box below the graph holding the board's
   notes that aren't linked to anything yet (Alt+I pans to it). Open one and

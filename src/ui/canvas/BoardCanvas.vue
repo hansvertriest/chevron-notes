@@ -184,6 +184,8 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
         </div>
       </template>
 
+      <!-- Things drawn on the board besides notes, such as the home page's TODO section. -->
+      <slot name="world" />
       <template v-for="g in ghosts" :key="g.id">
         <GhostCard
           v-if="positions[g.id]"
