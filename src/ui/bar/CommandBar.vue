@@ -196,7 +196,15 @@ function relationHint(o: RelationOption) {
 function focus() {
   input.value?.focus({ preventScroll: true })
 }
-defineExpose({ focus })
+
+/** Starts a chain from an existing note: its exact text reuses it, so a relation can follow. */
+function startFrom(text: string) {
+  const v = `${text} `
+  setValue(v, v.length)
+  message.value = null
+  focus()
+}
+defineExpose({ focus, startFrom })
 </script>
 
 <template>
