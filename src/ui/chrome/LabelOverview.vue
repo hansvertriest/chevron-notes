@@ -4,7 +4,10 @@ import { LABELS, type Label, type Note, type NoteId } from '../../domain'
 import { LABEL_TEXT } from '../labels'
 import { useBoardStore } from '../state/boardStore'
 
-/** Every open question and TODO on the board, to jump to or to mark answered or done. */
+/**
+ * The side panel on the left: every open question and TODO on the board,
+ * to jump to or to mark answered or done. The pill above it shows the counts.
+ */
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ toggle: []; show: [id: NoteId] }>()
@@ -16,6 +19,7 @@ const groups = computed(() =>
   LABELS.map((label) => ({ label, notes: store.board.value.notes.filter((n) => n.labels?.includes(label)) })),
 )
 const count = computed(() => store.board.value.notes.filter((n) => n.labels?.length).length)
+const countOf = (label: Label) => groups.value.find((g) => g.label === label)?.notes.length ?? 0
 
 function focusFirst() {
   void nextTick(() => (panel.value?.querySelector<HTMLElement>('button') ?? panel.value)?.focus())
@@ -40,58 +44,76 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <button class="toggle" type="button" :class="{ on: open }" title="Questions and TODOs (Alt+L)" @click="emit('toggle')">
-    ☐ {{ count }}
+  <button
+    class="toggle"
+    type="button"
+    :class="{ on: open, some: count }"
+    title="Questions and TODOs on this board (Alt+L)"
+    @click="emit('toggle')"
+  >
+    <span class="mark q">?</span> {{ countOf('question') }}
+    <span class="sep">·</span>
+    <span class="mark t">TODO</span> {{ countOf('todo') }}
   </button>
-  <div v-if="open" ref="panel" class="panel" tabindex="-1" @keydown="onKey">
+  <div v-if="open" ref="panel" class="panel box" tabindex="-1" @keydown="onKey" @pointerdown.stop @wheel.stop>
     <section v-for="g in groups" :key="g.label">
       <div class="hd">{{ LABEL_TEXT[g.label].plural }} · {{ g.notes.length }}</div>
       <div v-for="n in g.notes" :key="n.id" class="row">
-        <button class="text" type="button" :title="n.text" @click="emit('show', n.id)">{{ n.text }}</button>
+        <button class="text" type="button" :title="`Show “${n.text}”`" @click="emit('show', n.id)">{{ n.text }}</button>
         <button class="done" type="button" @click="resolve(n, g.label)">{{ LABEL_TEXT[g.label].done }}</button>
       </div>
       <div v-if="!g.notes.length" class="none">None open.</div>
     </section>
-    <div class="foot">alt+l · esc</div>
+    <div class="foot">tap a note to show it · alt+l · esc</div>
   </div>
 </template>
 
 <style scoped>
 .toggle {
   position: absolute;
-  right: 38px;
-  top: 32px;
+  left: 10px;
+  top: 64px;
   z-index: 4;
-  height: 24px;
-  padding: 0 7px;
-  border: none;
-  border-radius: 12px;
-  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
   color: var(--muted);
   font-size: 11.5px;
   cursor: pointer;
+}
+.toggle.some {
+  color: var(--ink);
 }
 .toggle:hover,
 .toggle.on {
   color: var(--ink);
   background: var(--surface-2);
 }
+.mark {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--question);
+}
+.sep {
+  color: var(--muted);
+}
 .panel {
   position: absolute;
-  right: 14px;
-  top: 62px;
+  left: 10px;
+  top: 96px;
   z-index: 4;
-  width: 300px;
-  max-height: 60vh;
+  width: min(320px, calc(100vw - 20px));
+  max-height: calc(100% - 210px);
   overflow: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
   outline: none;
 }
 .hd {
@@ -111,12 +133,10 @@ function onKey(e: KeyboardEvent) {
   all: unset;
   flex: 1;
   min-width: 0;
-  padding: 3px 6px;
-  border-radius: 5px;
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .text:hover,
@@ -125,12 +145,13 @@ function onKey(e: KeyboardEvent) {
 }
 .done {
   flex: none;
-  padding: 2px 8px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 .done:hover,
