@@ -16,6 +16,14 @@ describe('parseBoard', () => {
     expect(() => parseBoard({ ...board, notes: [{ id: 1 }] })).toThrow(RepositoryError)
     expect(() => parseBoard([])).toThrow(RepositoryError)
   })
+
+  it('turns the question flag of version 1 into a label', () => {
+    const board = createBoard(testContext())
+    const note = { id: 'n', text: 'why', createdAt: '' }
+    const v1 = { ...board, schemaVersion: 1, notes: [{ ...note, question: true }, { ...note, id: 'm', question: false }] }
+    expect(parseBoard(v1).notes).toEqual([{ ...note, labels: ['question'] }, { ...note, id: 'm' }])
+    expect(parseBoard(v1).schemaVersion).toBe(2)
+  })
 })
 
 describe('HttpBoardRepository', () => {

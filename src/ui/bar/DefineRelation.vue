@@ -16,6 +16,7 @@ const TONES: { value: Tone; label: string }[] = [
   { value: 'neutral', label: 'neutral' },
   { value: 'positive', label: 'green' },
   { value: 'negative', label: 'red' },
+  { value: 'caution', label: 'amber' },
 ]
 
 const inverseLabel = computed(() => inverse.value.trim() || 'inverse')

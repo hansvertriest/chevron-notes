@@ -15,9 +15,9 @@ const summary = computed(() => {
     <template v-for="(p, i) in chain.parts" :key="i">
       <template v-if="p.kind === 'node'">
         <span v-if="p.status === 'unmatched'" class="chip err" title="no single note matches">@{{ p.text }} ?</span>
-        <span v-else-if="p.status === 'ref'" class="chip ref" :class="{ question: p.question }" title="existing note">@ {{ p.display }}</span>
-        <span v-else-if="p.status === 'reuse'" class="chip ref" :class="{ question: p.question }" title="same text as an existing note: reused">= {{ p.display }}</span>
-        <span v-else-if="p.status === 'new'" class="chip new" :class="{ question: p.question }" title="new note">+ {{ p.display }}</span>
+        <span v-else-if="p.status === 'ref'" class="chip ref" :class="p.labels.map((l) => `label-${l}`)" title="existing note">@ {{ p.display }}</span>
+        <span v-else-if="p.status === 'reuse'" class="chip ref" :class="p.labels.map((l) => `label-${l}`)" title="same text as an existing note: reused">= {{ p.display }}</span>
+        <span v-else-if="p.status === 'new'" class="chip new" :class="p.labels.map((l) => `label-${l}`)" title="new note">+ {{ p.display }}</span>
       </template>
       <template v-else>
         <span v-if="p.status === 'unknown'" class="chip err" title="unknown relation: you’ll define it on ↵">? {{ p.name }}</span>
@@ -64,11 +64,20 @@ const summary = computed(() => {
   border-color: var(--accent);
   color: var(--accent);
 }
-.chip.question {
+.chip.label-question {
   border-color: var(--question);
   background: color-mix(in srgb, var(--question) 22%, transparent);
 }
-.chip.question::after {
+.chip.label-todo {
+  outline: 1.5px solid var(--todo);
+  outline-offset: 1px;
+}
+.chip.label-todo::before {
+  content: 'TODO ';
+  color: var(--todo);
+  font-weight: 700;
+}
+.chip.label-question::after {
   content: ' ?';
   color: var(--question);
   font-weight: 700;

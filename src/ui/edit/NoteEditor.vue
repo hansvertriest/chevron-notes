@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { DomainError, nameFrom, splitQuestion, noteById, relationsOf, relationTypeById, type NoteId, type RelationId } from '../../domain'
+import {
+  DomainError,
+  LABELS,
+  nameFrom,
+  noteById,
+  relationsOf,
+  relationTypeById,
+  splitLabels,
+  type Label,
+  type NoteId,
+  type RelationId,
+} from '../../domain'
 import type { Point } from '../../layout'
+import { LABEL_TEXT } from '../labels'
 import { useBoardStore } from '../state/boardStore'
 import { hasFinePointer } from '../viewport'
 import Popover from './Popover.vue'
@@ -38,7 +50,7 @@ const relations = computed(() =>
 )
 
 const text = ref(note.value?.text ?? '')
-const question = ref(note.value?.question ?? false)
+const labels = ref<Label[]>([...(note.value?.labels ?? [])])
 const error = ref<string | null>(null)
 const armed = ref(false)
 const textInput = ref<HTMLInputElement>()
@@ -46,10 +58,11 @@ const deleteButton = ref<HTMLButtonElement>()
 
 function save() {
   try {
-    // Same rule as the bar: a trailing ? marks a question and isn't kept in the text.
-    const split = splitQuestion(text.value)
-    const q = question.value || split.question
-    if (split.text !== note.value?.text || q !== !!note.value?.question) store.editNote(props.noteId, split.text, q)
+    // Same rules as the bar: TODO: and a trailing ? add their label and aren't kept in the text.
+    const split = splitLabels(text.value)
+    const next = LABELS.filter((l) => labels.value.includes(l) || split.labels.includes(l))
+    if (split.text !== note.value?.text || next.join() !== (note.value?.labels ?? []).join())
+      store.editNote(props.noteId, split.text, next)
     emit('close', false)
   } catch (e) {
     if (!(e instanceof DomainError)) throw e
@@ -92,7 +105,10 @@ onMounted(() => {
   <Popover v-if="note" :anchor="anchor" :viewport="viewport" :below="below" @keydown="onKey">
     <div class="hd">Note</div>
     <input ref="textInput" v-model="text" aria-label="Note text" @input="error = null" />
-    <label class="q"><input v-model="question" type="checkbox" /> Question <span class="hint">(or end the text with ?)</span></label>
+    <label v-for="l in LABELS" :key="l" class="q">
+      <input v-model="labels" type="checkbox" :value="l" /> {{ LABEL_TEXT[l].name }}
+      <span class="hint">{{ LABEL_TEXT[l].hint }}</span>
+    </label>
     <div v-if="error" class="msg">{{ error }}</div>
     <div v-if="relations.length" class="rels">
       <button v-for="r in relations" :key="r.id" type="button" @click="emit('openRelation', r.id)">

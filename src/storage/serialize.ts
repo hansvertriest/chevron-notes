@@ -3,10 +3,22 @@ import { RepositoryError, type BoardSummary } from './BoardRepository'
 
 /**
  * Turns stored JSON into a Board, checking its shape. Older schema versions
- * get migrated here when there are any.
+ * get migrated here: version 1 marked questions with `question: true`.
  */
-export function parseBoard(data: unknown): Board {
-  if (!isObject(data)) throw new RepositoryError('The stored board is not an object.')
+export function parseBoard(stored: unknown): Board {
+  if (!isObject(stored)) throw new RepositoryError('The stored board is not an object.')
+  const data: Record<string, unknown> =
+    stored.schemaVersion === 1 && Array.isArray(stored.notes)
+      ? {
+          ...stored,
+          schemaVersion: SCHEMA_VERSION,
+          notes: stored.notes.map((n) => {
+            if (!isObject(n)) return n
+            const { question, ...rest } = n
+            return question ? { ...rest, labels: ['question'] } : rest
+          }),
+        }
+      : stored
   if (data.schemaVersion !== SCHEMA_VERSION)
     throw new RepositoryError(`Unsupported board schema version: ${String(data.schemaVersion)}.`)
   const ok =

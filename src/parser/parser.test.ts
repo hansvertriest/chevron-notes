@@ -16,7 +16,7 @@ function boardWith(...texts: string[]): Board {
 describe('parseChain', () => {
   it('reads a single note', () => {
     expect(parseChain('Performance issue')).toEqual([
-      { kind: 'node', text: 'Performance issue', ref: false, question: false, start: 0, end: 17 },
+      { kind: 'node', text: 'Performance issue', ref: false, labels: [], start: 0, end: 17 },
     ])
   })
 
@@ -42,14 +42,15 @@ describe('parseChain', () => {
     expect(parseChain('a - b')).toHaveLength(1)
   })
 
-  it('strips a trailing ? and marks the node as a question', () => {
-    const segs = parseChain('Redis or in-memory?? -answered-by> @pool size ? -> plain')
-    expect(segs.filter((s) => s.kind === 'node').map((s) => [s.text, s.question])).toEqual([
-      ['Redis or in-memory', true],
-      ['pool size', true],
-      ['plain', false],
+  it('strips TODO: and a trailing ? and labels the node', () => {
+    const segs = parseChain('Redis or in-memory?? -answered-by> @pool size ? -> TODO:@pool -> TODO: plain')
+    expect(segs.filter((s) => s.kind === 'node').map((s) => [s.text, s.ref, s.labels])).toEqual([
+      ['Redis or in-memory', false, ['question']],
+      ['pool size', true, ['question']],
+      ['pool', true, ['todo']],
+      ['plain', false, ['todo']],
     ])
-    expect(parseChain('why? because')[0]).toMatchObject({ text: 'why? because', question: false })
+    expect(parseChain('why? because')[0]).toMatchObject({ text: 'why? because', labels: [] })
   })
 
   it('keeps an unfinished relation as an empty node at the end', () => {
@@ -74,7 +75,7 @@ describe('resolveChain', () => {
       { typeId: 'blocked-by', canonical: false },
       { typeId: 'improved-by', canonical: false },
     ])
-    expect(r.plan?.nodes[0]).toEqual({ kind: 'existing', id: board.notes[0]!.id, question: false })
+    expect(r.plan?.nodes[0]).toEqual({ kind: 'existing', id: board.notes[0]!.id, labels: [] })
   })
 
   it('reuses notes with the same text', () => {
@@ -105,17 +106,35 @@ describe('resolveChain', () => {
     expect(resolveChain(board, 'a -> A').errors).toEqual(['A note can’t relate to itself.'])
   })
 
-  it('passes the question mark on to the plan, for new and existing notes', () => {
-    const r = resolveChain(board, 'is it the pool? -caused-by> @raising max?')
+  it('passes labels on to the plan, for new and existing notes', () => {
+    const r = resolveChain(board, 'is it the pool? -caused-by> TODO:@raising max')
     expect(r.parts[0]).toMatchObject({ status: 'new', display: 'is it the pool' })
     expect(r.plan?.nodes).toEqual([
-      { kind: 'new', text: 'is it the pool', question: true },
-      { kind: 'existing', id: board.notes[0]!.id, question: true },
+      { kind: 'new', text: 'is it the pool', labels: ['question'] },
+      { kind: 'existing', id: board.notes[0]!.id, labels: ['todo'] },
     ])
   })
 
   it('gives no plan for empty input', () => {
     expect(resolveChain(board, '   ').plan).toBeNull()
+  })
+
+  it('fans out from the note before the first /', () => {
+    const empty = createBoard(testContext())
+    const r = resolveChain(empty, 'x -> a /-> b /-improves> c -> d')
+    expect(r.plan?.links).toEqual([
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+      { typeId: 'improved-by', canonical: false, from: 1 },
+      { typeId: PLAIN_TYPE_ID, canonical: true },
+    ])
+    const { board: next } = applyChain(empty, r.plan!, testContext())
+    const text = (id: string) => next.notes.find((n) => n.id === id)!.text
+    expect(next.relations.map((rel) => `${text(rel.from)}>${text(rel.to)}`)).toEqual(['x>a', 'a>b', 'c>a', 'c>d'])
+  })
+
+  it('refuses a fan back to its own note', () => {
+    expect(resolveChain(board, 'a /-> b /-> A').errors).toEqual(['A note can’t relate to itself.'])
   })
 
   it('builds a plan the model accepts', () => {
@@ -130,8 +149,9 @@ describe('completionContext', () => {
   const board = boardWith('raising max_connections limit')
 
   it('asks for a relation after a space and a dash', () => {
-    expect(completionContext(board, 'a -bl')).toEqual({ kind: 'relation', query: 'bl', start: 1 })
-    expect(completionContext(board, 'a -')).toEqual({ kind: 'relation', query: '', start: 1 })
+    expect(completionContext(board, 'a -bl')).toEqual({ kind: 'relation', query: 'bl', start: 2 })
+    expect(completionContext(board, 'a -')).toEqual({ kind: 'relation', query: '', start: 2 })
+    expect(completionContext(board, 'a /-bl')).toEqual({ kind: 'relation', query: 'bl', start: 3 })
     expect(completionContext(board, 'a-bl')).toBeNull()
   })
 
@@ -166,6 +186,7 @@ describe('relationOptions', () => {
   it('inserts picks into the input', () => {
     const [blocked] = relationOptions(relationTypes, 'bl')
     const input = 'a -bl b'
-    expect(applyPick(input, 5, 1, relationInsert(blocked!))).toEqual({ value: 'a -blocked-by> b', cursor: 15 })
+    expect(applyPick(input, 5, 2, relationInsert(blocked!))).toEqual({ value: 'a -blocked-by> b', cursor: 15 })
+    expect(applyPick('a /-bl b', 6, 3, relationInsert(blocked!))).toEqual({ value: 'a /-blocked-by> b', cursor: 16 })
   })
 })

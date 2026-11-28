@@ -9,9 +9,11 @@ import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
 import BoardOverlay from './chrome/BoardOverlay.vue'
 import BoardSwitcher from './chrome/BoardSwitcher.vue'
+import LabelOverview from './chrome/LabelOverview.vue'
 import SaveStatus from './chrome/SaveStatus.vue'
 import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
+import Sketch from './chrome/Sketch.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
@@ -148,8 +150,29 @@ const editorAnchor = computed<Point | null>(() => {
     : null
 })
 
+/* ---------- corner panels ---------- */
+type Corner = 'sketch' | 'labels'
+const corner = ref<Corner | null>(null)
+const CORNER_KEYS: Record<string, Corner> = { KeyG: 'sketch', KeyL: 'labels' }
+
+function toggleCorner(panel: Corner) {
+  corner.value = corner.value === panel ? null : panel
+  if (!corner.value) focusBar()
+}
+
+function showNote(id: NoteId) {
+  const p = target.value[id]
+  if (p) cam.animateTo(cam.centring(p), 420)
+  openNote(id, false)
+}
+
 /* ---------- keyboard ---------- */
 function onGlobalKey(e: KeyboardEvent) {
+  const panel = e.altKey ? CORNER_KEYS[e.code] : undefined
+  if (panel) {
+    e.preventDefault()
+    return toggleCorner(panel)
+  }
   if (e.key !== '/') return
   const t = e.target as HTMLElement
   if (t.closest('input, textarea, select')) return
@@ -198,6 +221,8 @@ onBeforeUnmount(() => {
     <BoardSwitcher @switched="onSwitched" />
     <ToneLegend v-if="store.loadState.value === 'ready' && board.notes.length" :types="board.relationTypes" />
     <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
+    <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
+    <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
 
     <NoteEditor
       v-if="editing?.kind === 'note' && editorAnchor"

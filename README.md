@@ -11,6 +11,11 @@ Performance issue -improved-by> raising max_connections limit
 
 - `@` links an existing note; text that matches a note exactly reuses it.
 - ` -name> ` is a relation and needs a space before the `-`. ` -> ` is a plain link.
+- `TODO:` in front of a note makes it a TODO (outlined yellow), and a trailing `?`
+  makes it a question (filled yellow). Both are labels: untick them in the note
+  editor, or press Answered / Done in the overview (`☐` top-right, or Alt+L).
+- A `/` before the arrow fans out: `A /-> B /-blocks> C` links both `B` and `C`
+  to `A`, the note before the first `/` in a row.
 - Relations are pairs (`blocked-by` / `blocks`). They are stored and shown in
   the pair's canonical direction. An unknown name asks you to define it.
 
@@ -52,6 +57,8 @@ npm run typecheck
 | `Tab` | empty bar | go to the notes |
 | `↵` / `⌫` | note | edit / delete (asks again when relations go too) |
 | `/` `Esc` | anywhere | back to the bar |
+| `Alt+L` | anywhere | open questions and TODOs |
+| `Alt+G` | anywhere | sketch pad |
 
 Drag to pan, scroll to zoom.
 

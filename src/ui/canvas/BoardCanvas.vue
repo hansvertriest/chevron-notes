@@ -26,7 +26,7 @@ const emit = defineEmits<{
   backgroundDown: []
 }>()
 
-const TONES: Tone[] = ['positive', 'negative', 'neutral']
+const TONES: Tone[] = ['positive', 'negative', 'caution', 'neutral']
 
 const edges = computed(() =>
   props.board.relations.flatMap((r) => {

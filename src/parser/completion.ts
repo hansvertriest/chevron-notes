@@ -19,18 +19,18 @@ export type CompletionContext =
   | { kind: 'note'; query: string; start: number }
 
 /**
- * `start` is where the replaced text begins: the space before `-` for a
- * relation, the `@` for a note.
+ * `start` is where the replaced text begins: the `-` for a relation, the `@`
+ * for a note.
  */
 export function completionContext(board: Board, beforeCursor: string): CompletionContext | null {
-  const rel = /\s-([a-z0-9_-]*)$/i.exec(beforeCursor)
-  if (rel) return { kind: 'relation', query: rel[1]!.toLowerCase(), start: rel.index }
+  const rel = /\s\/?-([a-z0-9_-]*)$/i.exec(beforeCursor)
+  if (rel) return { kind: 'relation', query: rel[1]!.toLowerCase(), start: rel.index + rel[0].indexOf('-') }
 
   const at = /@([^@]*)$/.exec(beforeCursor)
   if (!at) return null
   const query = at[1]!
   // A relation after the @reference means the reference is finished.
-  if (/\s-[a-z0-9_-]*>/i.test(query)) return null
+  if (/\s\/?-[a-z0-9_-]*>/i.test(query)) return null
   // So does a space after the full text of a note (what picking one inserts).
   if (/\s$/.test(query) && findNoteByText(board, query)) return null
   return { kind: 'note', query, start: at.index }
@@ -71,8 +71,8 @@ export function noteOptions(board: Board, query: string, limit = 6): Note[] {
 
 /** The text a picked relation is inserted as. */
 export function relationInsert(option: RelationOption): string {
-  if (!option.define && option.type.plain) return ' -> '
-  return ` -${option.name}> `
+  if (!option.define && option.type.plain) return '-> '
+  return `-${option.name}> `
 }
 
 export function noteInsert(note: Note): string {

@@ -4,7 +4,7 @@ import type { RelationType, Tone } from '../../domain'
 
 const props = defineProps<{ types: readonly RelationType[] }>()
 
-const TONES: Tone[] = ['positive', 'negative', 'neutral']
+const TONES: Tone[] = ['positive', 'negative', 'caution', 'neutral']
 
 /** One entry per colour, naming the relations that use it as the canvas shows them. */
 const groups = computed(() =>
