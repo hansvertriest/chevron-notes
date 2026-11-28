@@ -1,4 +1,4 @@
-import type { Board, BoardId, DayPlan, LocalDate } from '../../domain'
+import { emptyLinks, type Board, type BoardId, type CrossLinks, type DayPlan, type LocalDate } from '../../domain'
 import {
   BoardNotFoundError,
   DayExistsError,
@@ -43,6 +43,13 @@ export class FakeBoardRepo implements BoardRepository {
   }
   async delete(id: BoardId) {
     this.stored.delete(id)
+  }
+  links: CrossLinks = emptyLinks()
+  async loadLinks() {
+    return this.links
+  }
+  async saveLinks(links: CrossLinks) {
+    this.links = links
   }
 }
 

@@ -1,4 +1,4 @@
-import type { Board, BoardId } from '../domain'
+import type { Board, BoardId, CrossLinks } from '../domain'
 
 /** A board as the board list shows it, without its notes. */
 export interface BoardSummary {
@@ -21,6 +21,10 @@ export interface BoardRepository {
   save(board: Board): Promise<void>
   /** Removes a board; deleting one that is already gone is fine. */
   delete(id: BoardId): Promise<void>
+  /** Every cross-board link; an empty set when none are stored. */
+  loadLinks(): Promise<CrossLinks>
+  /** Stores all cross-board links at once. */
+  saveLinks(links: CrossLinks): Promise<void>
 }
 
 export class RepositoryError extends Error {}

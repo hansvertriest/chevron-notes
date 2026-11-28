@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { INBOX_ID } from '../src/domain/types.ts'
+import type { JsonFile } from './jsonFile.ts'
 import type { JsonFolder } from './jsonFolder.ts'
 
 /**
@@ -18,6 +19,8 @@ import type { JsonFolder } from './jsonFolder.ts'
  *   PUT    /api/days/:date  → 204 after the day is written (its `date` must match)
  *   PUT    /api/days/:date?create=1
  *                           → the same, but 409 (and nothing written) when that day exists
+ *   GET    /api/links       → 200 the cross-board links (an empty set when none are stored)
+ *   PUT    /api/links       → 204 after the links are written
  *
  * Every response carries `X-Chevron-Api`, so the app can tell this API's
  * answers from a dev proxy's error page when the API isn't running.
@@ -30,6 +33,8 @@ const MAX_BODY = 5 * 1024 * 1024
 export interface Folders {
   boards: JsonFolder
   days: JsonFolder
+  /** Cross-board links, in one file next to the boards. */
+  links: JsonFile
 }
 
 export function createApi(folders: Folders): Server {
@@ -42,7 +47,7 @@ export function createApi(folders: Folders): Server {
   })
 }
 
-async function handle({ boards, days }: Folders, req: IncomingMessage, res: ServerResponse) {
+async function handle({ boards, days, links }: Folders, req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://localhost')
   const path = url.pathname
   if (path === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true })
@@ -60,6 +65,26 @@ async function handle({ boards, days }: Folders, req: IncomingMessage, res: Serv
   if (path === '/api/days') {
     if (req.method !== 'GET') return notAllowed(res, 'GET')
     return send(res, 200, (await days.ids()).filter(isRealDate).sort().reverse())
+  }
+
+  if (path === '/api/links') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end((await links.read()) ?? JSON.stringify({ schemaVersion: 1, links: [] }))
+    }
+    if (req.method !== 'PUT') return notAllowed(res, 'GET, PUT')
+    const body = await readBody(req)
+    if (body === null) return send(res, 413, { error: 'Links too large' })
+    let data: unknown
+    try {
+      data = JSON.parse(body)
+    } catch {
+      return send(res, 400, { error: 'Invalid JSON' })
+    }
+    if (!isObject(data) || !Array.isArray(data.links)) return send(res, 400, { error: 'Not a set of links' })
+    await links.write(JSON.stringify(data, null, 2) + '\n')
+    res.writeHead(204)
+    return res.end()
   }
 
   const board = /^\/api\/boards\/([^/]+)$/.exec(path)

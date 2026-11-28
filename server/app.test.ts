@@ -7,6 +7,7 @@ import { addItem, applyChain, createBoard, createDay, startItem } from '../src/d
 import { testContext } from '../src/domain/testing'
 import { BoardNotFoundError, DayExistsError, HttpBoardRepository, HttpDayRepository } from '../src/storage'
 import { createApi } from './app.ts'
+import { JsonFile } from './jsonFile.ts'
 import { BOARD_ID, DAY_ID, JsonFolder } from './jsonFolder.ts'
 
 let dir: string
@@ -19,7 +20,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'chevron-'))
   folder = new JsonFolder(join(dir, 'nested', 'boards'), BOARD_ID)
   days = new JsonFolder(join(dir, 'nested', 'days'), DAY_ID)
-  const server = createApi({ boards: folder, days })
+  const server = createApi({ boards: folder, days, links: new JsonFile(join(dir, 'nested', 'boards', 'cross-board.links.json')) })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`
   close = () => new Promise((r) => server.close(() => r()))
@@ -31,6 +32,19 @@ afterEach(async () => {
 })
 
 describe('local API', () => {
+  it('stores cross-board links in their own file, outside the board list', async () => {
+    const repo = new HttpBoardRepository(base)
+    expect(await repo.loadLinks()).toEqual({ schemaVersion: 1, links: [] })
+    const links = {
+      schemaVersion: 1 as const,
+      links: [{ id: 'l1', type: { canonical: '->', inverse: '->', tone: 'neutral' as const, plain: true }, from: { boardId: 'a', noteId: 'x' }, to: { boardId: 'b', noteId: 'y' }, createdAt: '2026-01-01T00:00:00.000Z' }],
+    }
+    await repo.saveLinks(links)
+    expect(await repo.loadLinks()).toEqual(links)
+    expect(JSON.parse(await readFile(join(folder.dir, 'cross-board.links.json'), 'utf8'))).toEqual(links)
+    expect(await repo.list()).toEqual([])
+  })
+
   it('refuses to delete the Inbox board', async () => {
     const res = await fetch(`${base}/boards/inbox`, { method: 'DELETE' })
     expect(res.status).toBe(409)
