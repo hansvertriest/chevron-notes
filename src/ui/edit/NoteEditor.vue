@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   DomainError,
+  INBOX_ID,
   LABELS,
   nameFrom,
   noteById,
@@ -32,6 +33,8 @@ const emit = defineEmits<{
   /** `deleted` tells the parent the note is gone, so focus goes back to the bar. */
   close: [deleted: boolean]
   openRelation: [id: RelationId]
+  /** Start a chain from this note in the bar. */
+  link: [text: string]
 }>()
 
 const store = useBoardStore()
@@ -48,6 +51,27 @@ const relations = computed(() =>
     }
   }),
 )
+
+/* ---------- moving an unlinked note to another board's inbox ---------- */
+const moving = ref(false)
+const busy = ref(false)
+const targets = computed(() => {
+  const others = store.boards.value.filter((b) => b.id !== store.board.value.id)
+  return [...others.filter((b) => b.id === INBOX_ID), ...others.filter((b) => b.id !== INBOX_ID)]
+})
+
+async function moveTo(id: string) {
+  busy.value = true
+  error.value = null
+  try {
+    await store.moveNoteTo(props.noteId, id)
+    emit('close', true)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
 
 const text = ref(note.value?.text ?? '')
 const labels = ref<Label[]>([...(note.value?.labels ?? [])])
@@ -115,7 +139,17 @@ onMounted(() => {
         <span class="name" :class="`tone-${r.tone}`">{{ r.name }}</span> {{ r.other }}
       </button>
     </div>
-    <div v-else class="none">No relations yet. Link it with <code>@</code> from the bar.</div>
+    <template v-else>
+      <div class="none">Not linked yet, so it waits in the inbox.</div>
+      <div class="row">
+        <button class="btn" type="button" @click="emit('link', note.text)">Link from the bar</button>
+        <button class="btn" type="button" :class="{ on: moving }" @click="moving = !moving">Move to…</button>
+      </div>
+      <div v-if="moving" class="targets">
+        <button v-for="b in targets" :key="b.id" type="button" :disabled="busy" @click="moveTo(b.id)">{{ b.name }}</button>
+        <span v-if="!targets.length" class="none">No other boards yet.</span>
+      </div>
+    </template>
     <div class="row">
       <button class="btn primary" type="button" @click="save">Save ↵</button>
       <button ref="deleteButton" class="btn danger" :class="{ armed }" type="button" @click="remove">
@@ -128,6 +162,28 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+}
+.targets button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+.targets button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn.on {
+  background: var(--surface-2);
+}
 .rels {
   display: grid;
   gap: 3px;

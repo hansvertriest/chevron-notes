@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { isInbox, looseNotes, type ChainResult, type NoteId, type RelationId } from '../domain'
-import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, type Point, type Size } from '../layout'
+import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, layoutInbox, type Point, type Size } from '../layout'
 import type { BoardRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
 import BoardCanvas from './canvas/BoardCanvas.vue'
 import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
-import BoardInbox from './chrome/BoardInbox.vue'
 import BoardOverlay from './chrome/BoardOverlay.vue'
 import BoardSwitcher from './chrome/BoardSwitcher.vue'
 import LabelOverview from './chrome/LabelOverview.vue'
@@ -29,7 +28,7 @@ provide(BOARD_STORE, store)
 const board = store.board
 
 /* ---------- layout and camera ---------- */
-// Notes without a relation are in the board's inbox (`BoardInbox`), not on the canvas.
+// Notes without a relation are the board's inbox: laid out in a box below the graph.
 const loose = computed(() => new Set(looseNotes(board.value).map((n) => n.id)))
 const graph = computed(() => ({
   nodes: board.value.notes.filter((n) => !loose.value.has(n.id)).map((n) => n.id),
@@ -46,7 +45,12 @@ const sizes = computed(() => {
 })
 const sizeOf = (id: NoteId): Size => sizes.value[id] ?? DEFAULT_LAYOUT.defaultSize
 const layout = computed(() => layoutClusters({ ...graph.value, sizes: sizes.value }))
-const target = computed(() => layout.value.positions)
+const inbox = computed(() => {
+  const g = layout.value.positions
+  const graphBounds = boundsOf(Object.keys(g).map((id) => ({ at: g[id]!, size: sizeOf(id) })))
+  return layoutInbox([...loose.value], sizes.value, graphBounds)
+})
+const target = computed(() => ({ ...layout.value.positions, ...inbox.value?.positions }))
 const shown = useAnimatedPositions(target)
 const cam = useCamera()
 
@@ -85,7 +89,6 @@ function onSwitched() {
   fresh.value = new Set()
   highlighted.value = new Set()
   peeked.value = null
-  trayOpen.value = isInbox(board.value)
   if (hasFinePointer()) bar.value?.focus()
 }
 
@@ -156,16 +159,17 @@ const editorAnchor = computed<Point | null>(() => {
 })
 
 /* ---------- inboxes ---------- */
-// The board's inbox starts open on the Inbox board, where it holds everything.
-const trayOpen = ref(false)
 const capturing = ref(false)
-watch(store.loadState, (state, before) => {
-  if (state === 'ready' && before === 'loading') trayOpen.value = isInbox(board.value)
-})
 
-function linkFromTray(text: string) {
-  if (!hasFinePointer()) trayOpen.value = false
+/** From a note in the inbox: start a chain from it in the bar. */
+function linkFrom(text: string) {
+  editing.value = null
   bar.value?.startFrom(text)
+}
+
+function showInbox() {
+  const b = inbox.value?.box
+  if (b) cam.animateTo(cam.fitting(b))
 }
 
 /* ---------- corner panels ---------- */
@@ -179,7 +183,6 @@ function toggleCorner(panel: Corner) {
 }
 
 function showNote(id: NoteId) {
-  if (loose.value.has(id)) return void (trayOpen.value = true)
   const p = target.value[id]
   if (p) cam.animateTo(cam.centring(p), 420)
   openNote(id, false)
@@ -189,7 +192,7 @@ function showNote(id: NoteId) {
 function onGlobalKey(e: KeyboardEvent) {
   if (e.altKey && (e.code === 'KeyI' || e.code === 'KeyN')) {
     e.preventDefault()
-    if (e.code === 'KeyI') trayOpen.value = !trayOpen.value
+    if (e.code === 'KeyI') showInbox()
     else capturing.value = !capturing.value
     return
   }
@@ -226,6 +229,7 @@ onBeforeUnmount(() => {
       :positions="shown"
       :sizes="sizes"
       :roots="layout.roots"
+      :inbox="inbox ? { box: inbox.box, count: loose.size, title: isInbox(board) ? 'Unsorted' : 'Inbox' } : null"
       :fresh="fresh"
       :highlighted="marked"
       :unsaved="store.unsavedNoteIds.value"
@@ -248,12 +252,6 @@ onBeforeUnmount(() => {
     <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
     <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
     <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
-    <BoardInbox
-      v-if="store.loadState.value === 'ready'"
-      :open="trayOpen"
-      @toggle="trayOpen = !trayOpen"
-      @link="linkFromTray"
-    />
     <QuickCapture :open="capturing" @toggle="capturing = !capturing" />
 
     <NoteEditor
@@ -266,6 +264,7 @@ onBeforeUnmount(() => {
       :below="(sizeOf(editing.id).height / 2) * cam.camera.value.s + 8"
       @close="(deleted) => closeNoteEditor((editing as { id: NoteId }).id, deleted)"
       @open-relation="openRelation"
+      @link="linkFrom"
     />
     <RelationEditor
       v-if="editing?.kind === 'relation' && editorAnchor"
