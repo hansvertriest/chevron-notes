@@ -89,11 +89,13 @@ describe('adding and planning', () => {
     expect(plan.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carry: true, priorMinutes: 0 })
   })
 
-  it('snaps blocks to the grid, keeps them inside the day and at least 15 minutes long', () => {
+  it('snaps block starts to the grid, keeps blocks inside the day and at least 15 minutes long', () => {
     const { ctx } = clock()
     let plan = dayWith(ctx, 'a')
     plan = planBlock(plan, 'item1', 10 * 60 + 37, 20)
-    expect(plan.items[0]!.block).toEqual({ start: 10 * 60 + 30, minutes: 15 })
+    expect(plan.items[0]!.block).toEqual({ start: 10 * 60 + 30, minutes: 20 })
+    plan = moveBlock(plan, 'item1', 11 * 60)
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60, minutes: 20 })
     plan = resizeBlock(plan, 'item1', 5)
     expect(plan.items[0]!.block!.minutes).toBe(15)
     plan = moveBlock(plan, 'item1', 23 * 60 + 55)

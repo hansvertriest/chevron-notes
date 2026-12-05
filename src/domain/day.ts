@@ -215,7 +215,11 @@ function mapItem(plan: DayPlan, id: string, f: (item: PlanItem) => PlanItem): Da
 }
 
 const snap = (m: number) => Math.round(m / SNAP_MINUTES) * SNAP_MINUTES
-const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINUTES, snap(m)))
+/**
+ * Starts snap to the grid; lengths are whole minutes, so a `~20m` estimate
+ * gives an 11:00–11:20 block. Dragging an end snaps it in the view.
+ */
+const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINUTES, Math.round(m)))
 
 /** A block on the grid, at least the minimum length and inside the day. */
 function fitBlock(start: number, minutes: number): Block {
