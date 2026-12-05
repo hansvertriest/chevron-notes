@@ -4,6 +4,7 @@ import { formatDuration, type TodoRef } from '../../domain'
 import { useDayStore } from '../state/dayStore'
 import { useClock } from '../state/useClock'
 import { useMediaQuery } from '../viewport'
+import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
 import { dayTitle } from './dates'
 import Timeline from './Timeline.vue'
@@ -11,7 +12,8 @@ import { createPlanDrag, PLAN_DRAG, useDragCleanup, type DragPayload, type DropT
 
 /**
  * The Day view: the backlog on the left and today's timeline on the right.
- * Under 900px wide the backlog is a drawer over the timeline.
+ * Under 900px wide the backlog is a drawer over the timeline; under 640px
+ * the view is a single agenda column instead.
  */
 
 const emit = defineEmits<{ show: [ref: TodoRef] }>()
@@ -19,6 +21,7 @@ const emit = defineEmits<{ show: [ref: TodoRef] }>()
 const day = useDayStore()
 const now = useClock()
 const tablet = useMediaQuery('(max-width: 899px)')
+const phone = useMediaQuery('(max-width: 639px)')
 const drawerOpen = ref(false)
 
 function onDrop(p: DragPayload, t: NonNullable<DropTarget>) {
@@ -68,9 +71,9 @@ watch(day.notice, (n) => {
 
 <template>
   <section class="day" :class="{ dragging: !!drag.state.payload }">
-    <header class="top">
+    <header class="top" :class="{ phone }">
       <button
-        v-if="tablet"
+        v-if="tablet && !phone"
         class="btn drawer-toggle"
         type="button"
         :class="{ on: drawerOpen }"
@@ -81,7 +84,7 @@ watch(day.notice, (n) => {
       </button>
       <div class="title">
         <b>{{ title }}</b>
-        <span class="sum">{{ summary }}</span>
+        <span v-if="!phone" class="sum">{{ summary }}</span>
       </div>
       <span class="sp"></span>
       <span v-if="day.saveState.value === 'failed'" class="bad">
@@ -98,6 +101,7 @@ watch(day.notice, (n) => {
       <button class="btn" type="button" @click="day.load">Try again</button>
     </div>
 
+    <Agenda v-else-if="phone" :now="now" @show="emit('show', $event)" />
     <div v-else class="body" :class="{ tablet, open: drawerOpen }">
       <Backlog v-show="!tablet || drawerOpen" class="side" @show="emit('show', $event)" />
       <Timeline :now="now" :px-per-minute="1.5" @show="emit('show', $event)" />
