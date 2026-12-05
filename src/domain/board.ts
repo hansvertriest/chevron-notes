@@ -214,6 +214,25 @@ export function setNoteLabels(board: Board, id: NoteId, labels: readonly Label[]
   }
 }
 
+/**
+ * Sets how long a note takes as a todo, in whole minutes; undefined removes
+ * the estimate.
+ */
+export function setNoteEstimate(board: Board, id: NoteId, minutes: number | undefined): Board {
+  if (!noteById(board, id)) throw new DomainError('That note no longer exists.')
+  if (minutes !== undefined && !(Number.isInteger(minutes) && minutes > 0)) {
+    throw new DomainError('An estimate is a whole number of minutes above zero.')
+  }
+  return {
+    ...board,
+    notes: board.notes.map((n) => {
+      if (n.id !== id) return n
+      const { estimate: _, ...rest } = n
+      return minutes === undefined ? rest : { ...rest, estimate: minutes }
+    }),
+  }
+}
+
 /** Deletes a note together with all of its relations. */
 export function deleteNote(board: Board, id: NoteId): Board {
   return {

@@ -10,6 +10,7 @@ import {
   relationsOf,
   renameBoard,
   searchNotes,
+  setNoteEstimate,
   setNoteLabels,
   setRelationType,
   splitLabels,
@@ -262,5 +263,25 @@ describe('relation types', () => {
     expect(checkRelationTypeDraft(board.relationTypes, { ...draft, inverse: 'blocks' }).ok).toBe(false)
     expect(checkRelationTypeDraft(board.relationTypes, { ...draft, inverse: '' }).ok).toBe(false)
     expect(checkRelationTypeDraft(board.relationTypes, { ...draft, name: '9x', inverse: 'y' }).ok).toBe(false)
+  })
+})
+
+describe('setNoteEstimate', () => {
+  it('sets, replaces and removes the estimate', () => {
+    const { ctx, board } = fresh()
+    const { board: b, createdNoteIds } = applyChain(board, { nodes: chain('TODO: a'), links: [] }, ctx)
+    const id = createdNoteIds[0]!
+    const set = setNoteEstimate(b, id, 20)
+    expect(set.notes[0]!.estimate).toBe(20)
+    expect(setNoteEstimate(set, id, 45).notes[0]!.estimate).toBe(45)
+    expect('estimate' in setNoteEstimate(set, id, undefined).notes[0]!).toBe(false)
+  })
+
+  it('refuses bad minutes and unknown notes', () => {
+    const { ctx, board } = fresh()
+    const { board: b, createdNoteIds } = applyChain(board, { nodes: chain('a'), links: [] }, ctx)
+    expect(() => setNoteEstimate(b, createdNoteIds[0]!, 0)).toThrow(DomainError)
+    expect(() => setNoteEstimate(b, createdNoteIds[0]!, 2.5)).toThrow(DomainError)
+    expect(() => setNoteEstimate(b, 'nope', 10)).toThrow(DomainError)
   })
 })
