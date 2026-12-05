@@ -61,15 +61,15 @@ async function handle({ boards, days }: Folders, req: IncomingMessage, res: Serv
 
   const board = /^\/api\/boards\/([^/]+)$/.exec(path)
   if (board) {
-    const id = decodeURIComponent(board[1]!)
-    if (!boards.isId(id)) return send(res, 400, { error: 'Bad board id' })
+    const id = decode(board[1]!)
+    if (id === null || !boards.isId(id)) return send(res, 400, { error: 'Bad board id' })
     return document(boards, id, 'id', 'board', req, res, true)
   }
 
   const day = /^\/api\/days\/([^/]+)$/.exec(path)
   if (day) {
-    const date = decodeURIComponent(day[1]!)
-    if (!days.isId(date) || !isRealDate(date)) return send(res, 400, { error: 'Bad date, expected YYYY-MM-DD' })
+    const date = decode(day[1]!)
+    if (date === null || !days.isId(date) || !isRealDate(date)) return send(res, 400, { error: 'Bad date, expected YYYY-MM-DD' })
     return document(days, date, 'date', 'day', req, res, false)
   }
 
@@ -151,6 +151,15 @@ async function todoIndex(boards: JsonFolder) {
     }
   }
   return out
+}
+
+/** A URL path segment, decoded; null for a malformed escape such as `%zz`. */
+function decode(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
 }
 
 /** `YYYY-MM-DD` that names a day on the calendar (not 2026-02-30). */

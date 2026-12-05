@@ -72,6 +72,8 @@ describe('local API', () => {
   it('refuses ids that could escape the folder', async () => {
     expect((await fetch(`${base}/boards/..%2Fsecret`)).status).toBe(400)
     expect((await fetch(`${base}/boards/a.b`)).status).toBe(400)
+    expect((await fetch(`${base}/boards/%E0%A4%A`)).status).toBe(400)
+    expect((await fetch(`${base}/boards/%zz`)).status).toBe(400)
   })
 })
 
@@ -106,7 +108,7 @@ describe('days API', () => {
   })
 
   it('refuses bad dates, mismatched dates and bodies that are not a day', async () => {
-    for (const bad of ['2026-13-01', '2026-02-30', '20261205', 'today', '..%2Fx'])
+    for (const bad of ['2026-13-01', '2026-02-30', '20261205', 'today', '..%2Fx', '%E0%A4%A', '2026-12-0%'])
       expect((await fetch(`${base}/days/${bad}`)).status).toBe(400)
     expect((await putDay('2026-12-05', json(createDay('2026-12-04')))).status).toBe(400)
     expect((await putDay('2026-12-05', 'nope')).status).toBe(400)
