@@ -72,7 +72,9 @@ export function parseDay(stored: unknown): DayPlan {
     stored.ownerId === null &&
     isNullable(stored.wrappedAt, isString) &&
     Array.isArray(stored.items) &&
-    stored.items.every(isPlanItem)
+    stored.items.every(isPlanItem) &&
+    // At most one timer runs, across the whole day.
+    stored.items.flatMap((i) => (i as { sessions: { end: unknown }[] }).sessions).filter((s) => s.end === null).length <= 1
   if (!ok) throw new RepositoryError('The stored day is malformed.')
   return stored as unknown as DayPlan
 }
@@ -87,13 +89,23 @@ function isPlanItem(i: unknown): boolean {
     isString(i.text) &&
     isNullable(i.block, (b) => isObject(b) && isFiniteNumber(b.start) && isFiniteNumber(b.minutes) && b.minutes > 0) &&
     Array.isArray(i.sessions) &&
-    i.sessions.every((s) => isObject(s) && isString(s.start) && isNullable(s.end, isString)) &&
+    i.sessions.every(isSession) &&
     isNullable(i.doneAt, isString) &&
     isNullable(i.carriedFrom, (d) => isString(d) && isLocalDate(d)) &&
     isFiniteNumber(i.priorMinutes) &&
     i.priorMinutes >= 0 &&
     typeof i.carry === 'boolean'
   )
+}
+
+/** A session with readable timestamps that doesn't end before it starts. */
+function isSession(s: unknown): boolean {
+  if (!isObject(s) || !isString(s.start) || !isNullable(s.end, isString)) return false
+  const start = Date.parse(s.start)
+  if (!Number.isFinite(start)) return false
+  if (s.end === null) return true
+  const end = Date.parse(s.end as string)
+  return Number.isFinite(end) && end >= start
 }
 
 /** The list of stored dates from the API, checked. */
