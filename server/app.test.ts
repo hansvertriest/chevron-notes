@@ -161,6 +161,23 @@ describe('todos API', () => {
     )
     expect((await fetch(`${base}/todos`, { method: 'PUT' })).status).toBe(405)
   })
+
+  it('leaves out estimates that are not whole minutes, so the index still parses', async () => {
+    const note = (id: string, estimate: unknown) => ({ id, text: id, labels: ['todo'], estimate, createdAt: '' })
+    await mkdir(folder.dir, { recursive: true })
+    await writeFile(
+      join(folder.dir, 'bad.json'),
+      json({ name: 'Bad', notes: [note('n1', 12.5), note('n2', -5), note('n3', '20'), note('n4', 0), note('n5', 30)] }),
+    )
+    const todos = await new HttpDayRepository(base).todos()
+    expect(Object.fromEntries(todos.map((t) => [t.noteId, t.estimate]))).toEqual({
+      n1: undefined,
+      n2: undefined,
+      n3: undefined,
+      n4: undefined,
+      n5: 30,
+    })
+  })
 })
 
 describe('JsonFolder.adopt', () => {

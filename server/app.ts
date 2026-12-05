@@ -129,7 +129,8 @@ async function boardList(boards: JsonFolder) {
 /**
  * Every open todo on every board, read straight from the files: only the
  * notes' `labels`, `text`, `estimate` and `createdAt` are looked at, and a
- * board that doesn't look like one is skipped.
+ * board that doesn't look like one is skipped. An estimate that isn't a
+ * positive whole number is left out, so one bad note can't break the index.
  */
 async function todoIndex(boards: JsonFolder) {
   const out: unknown[] = []
@@ -144,7 +145,7 @@ async function todoIndex(boards: JsonFolder) {
         boardName,
         noteId: n.id,
         text: n.text,
-        ...(typeof n.estimate === 'number' ? { estimate: n.estimate } : {}),
+        ...(isMinutes(n.estimate) ? { estimate: n.estimate } : {}),
         createdAt: typeof n.createdAt === 'string' ? n.createdAt : '',
       })
     }
@@ -158,6 +159,11 @@ function isRealDate(s: string): boolean {
   if (!m) return false
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
   return d.toISOString().slice(0, 10) === s
+}
+
+/** A positive whole number of minutes, as `isMinutes` in `src/storage/serialize.ts` checks it. */
+function isMinutes(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
