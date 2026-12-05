@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { LABELS, type Label, type Note, type NoteId } from '../../domain'
+import { formatDuration, LABELS, type Label, type Note, type NoteId } from '../../domain'
 import { LABEL_TEXT } from '../labels'
 import { useBoardStore } from '../state/boardStore'
 
@@ -48,6 +48,7 @@ function onKey(e: KeyboardEvent) {
       <div class="hd">{{ LABEL_TEXT[g.label].plural }} · {{ g.notes.length }}</div>
       <div v-for="n in g.notes" :key="n.id" class="row">
         <button class="text" type="button" :title="n.text" @click="emit('show', n.id)">{{ n.text }}</button>
+        <span v-if="g.label === 'todo' && n.estimate" class="est">~{{ formatDuration(n.estimate) }}</span>
         <button class="done" type="button" @click="resolve(n, g.label)">{{ LABEL_TEXT[g.label].done }}</button>
       </div>
       <div v-if="!g.notes.length" class="none">None open.</div>
@@ -122,6 +123,11 @@ function onKey(e: KeyboardEvent) {
 .text:hover,
 .text:focus-visible {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.est {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--muted);
 }
 .done {
   flex: none;
