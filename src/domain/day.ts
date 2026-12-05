@@ -141,8 +141,10 @@ export function unplannedItems(plan: DayPlan): PlanItem[] {
 }
 
 /**
- * What to work on next: the open, not running item with the earliest block
- * that hasn't ended at `nowMinute`, or else the first unplanned one.
+ * What to work on next, among open, not running items: the one with the
+ * earliest block that hasn't ended at `nowMinute`, or else the first
+ * unplanned one, or else the one whose block ended longest ago without it
+ * being done (a missed block doesn't drop out of `/next`).
  * `available` can skip items, such as those whose note is gone.
  */
 export function nextItem(
@@ -152,10 +154,14 @@ export function nextItem(
 ): PlanItem | undefined {
   const running = runningItem(plan)
   const candidates = plan.items.filter((i) => !i.doneAt && i !== running && available(i))
-  const planned = candidates
-    .filter((i) => i.block && i.block.start + i.block.minutes > nowMinute)
-    .sort((a, b) => a.block!.start - b.block!.start)
-  return planned[0] ?? unplannedItems(plan).find((i) => candidates.includes(i))
+  const byStart = (a: PlanItem, b: PlanItem) => a.block!.start - b.block!.start
+  const ended = (i: PlanItem) => i.block!.start + i.block!.minutes <= nowMinute
+  const planned = candidates.filter((i) => i.block)
+  return (
+    planned.filter((i) => !ended(i)).sort(byStart)[0] ??
+    unplannedItems(plan).find((i) => candidates.includes(i)) ??
+    planned.filter(ended).sort(byStart)[0]
+  )
 }
 
 /**

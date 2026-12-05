@@ -199,7 +199,25 @@ describe('nextItem', () => {
     expect(nextItem(plan, 10 * 60)!.id).toBe('item2')
     plan = finishItem(plan, 'item2', ctx)
     expect(nextItem(plan, 10 * 60)!.id).toBe('item4')
+    // Without unplanned items, the missed 09:00 block comes back.
+    expect(nextItem(plan, 10 * 60, (i) => i.id !== 'item4')!.id).toBe('item1')
+    plan = finishItem(plan, 'item1', ctx)
     expect(nextItem(plan, 10 * 60, (i) => i.id !== 'item4')).toBeUndefined()
+  })
+
+  it('falls back to missed blocks, earliest first, after upcoming and unplanned items', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a', 'b', 'c', 'd')
+    plan = planBlock(plan, 'item1', 9 * 60, 30) // 09:00–09:30, missed
+    plan = planBlock(plan, 'item2', 8 * 60, 30) // 08:00–08:30, missed
+    plan = planBlock(plan, 'item3', 13 * 60, 30) // still to come
+    expect(nextItem(plan, 12 * 60)!.id).toBe('item3')
+    plan = finishItem(plan, 'item3', ctx)
+    expect(nextItem(plan, 12 * 60)!.id).toBe('item4')
+    plan = finishItem(plan, 'item4', ctx)
+    expect(nextItem(plan, 12 * 60)!.id).toBe('item2')
+    plan = startItem(plan, 'item2', ctx)
+    expect(nextItem(plan, 12 * 60)!.id).toBe('item1')
   })
 })
 
