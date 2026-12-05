@@ -22,7 +22,23 @@ describe('parseBoard', () => {
     const note = { id: 'n', text: 'why', createdAt: '' }
     const v1 = { ...board, schemaVersion: 1, notes: [{ ...note, question: true }, { ...note, id: 'm', question: false }] }
     expect(parseBoard(v1).notes).toEqual([{ ...note, labels: ['question'] }, { ...note, id: 'm' }])
-    expect(parseBoard(v1).schemaVersion).toBe(2)
+    expect(parseBoard(v1).schemaVersion).toBe(3)
+  })
+
+  it('migrates version 2 to 3 and keeps its notes as they are', () => {
+    const board = createBoard(testContext())
+    const notes = [{ id: 'n', text: 'ship it', createdAt: '', labels: ['todo'] }]
+    const v3 = parseBoard({ ...board, schemaVersion: 2, notes })
+    expect(v3.schemaVersion).toBe(3)
+    expect(v3.notes).toEqual(notes)
+  })
+
+  it('accepts an estimate in whole positive minutes only', () => {
+    const board = createBoard(testContext())
+    const withEstimate = (estimate: unknown) => ({ ...board, notes: [{ id: 'n', text: 't', createdAt: '', estimate }] })
+    expect(parseBoard(withEstimate(20)).notes[0]!.estimate).toBe(20)
+    expect(parseBoard({ ...withEstimate(45), schemaVersion: 2 }).notes[0]!.estimate).toBe(45)
+    for (const bad of [0, -5, 1.5, '20', null]) expect(() => parseBoard(withEstimate(bad))).toThrow(RepositoryError)
   })
 })
 

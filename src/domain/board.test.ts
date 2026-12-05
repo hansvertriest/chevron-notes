@@ -31,7 +31,7 @@ const chain = (...parts: (string | { id: string })[]): ChainPlan['nodes'] =>
 describe('createBoard', () => {
   it('starts empty with a schema version, no owner and the starter relations', () => {
     const { board } = fresh()
-    expect(board.schemaVersion).toBe(2)
+    expect(board.schemaVersion).toBe(3)
     expect(board.ownerId).toBeNull()
     expect(board.notes).toEqual([])
     expect(board.relationTypes.map((t) => t.canonical)).toEqual([

@@ -41,6 +41,8 @@ export interface Note {
   createdAt: string
   /** In the order of `LABELS`. Absent means none. */
   labels?: Label[]
+  /** How long the note takes as a todo, in whole minutes. Absent means unknown. */
+  estimate?: number
 }
 
 /** Always stored in canonical direction: `from -canonical-> to`. */
@@ -52,7 +54,7 @@ export interface Relation {
   createdAt: string
 }
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export interface Board {
   schemaVersion: typeof SCHEMA_VERSION
