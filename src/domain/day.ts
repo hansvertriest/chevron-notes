@@ -294,6 +294,34 @@ export function reopenItem(plan: DayPlan, id: string): DayPlan {
   return mapItem(plan, id, (i) => ({ ...i, doneAt: null }))
 }
 
+/** What is known about a todo's note: it still has the label, it lost it, or it is gone. */
+export type NoteState = 'open' | 'closed' | 'deleted'
+
+/**
+ * Brings the day in step with the notes: an item whose note lost its TODO
+ * label is done (keeping when it was first seen done), one whose label is
+ * back is open again, and the text snapshot follows the note. Items `seen`
+ * knows nothing about, and deleted notes, are left alone. Returns the same
+ * plan when nothing changed.
+ */
+export function reconcile(
+  plan: DayPlan,
+  seen: (ref: TodoRef) => { state: NoteState; text?: string } | undefined,
+  now: string,
+): DayPlan {
+  let changed = false
+  const items = plan.items.map((i) => {
+    const s = seen(i.ref)
+    if (!s || s.state === 'deleted') return i
+    const text = s.text ?? i.text
+    const doneAt = s.state === 'closed' ? (i.doneAt ?? now) : null
+    if (text === i.text && doneAt === i.doneAt) return i
+    changed = true
+    return { ...i, text, doneAt }
+  })
+  return changed ? { ...plan, items } : plan
+}
+
 /* ---------- across days ---------- */
 
 /**

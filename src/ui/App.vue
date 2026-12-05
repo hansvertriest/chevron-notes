@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import type { ChainResult, NoteId, RelationId } from '../domain'
 import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, type Point, type Size } from '../layout'
-import type { BoardRepository } from '../storage'
+import type { BoardRepository, DayRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
 import BoardCanvas from './canvas/BoardCanvas.vue'
 import { measureLabel, measureNote } from './canvas/measure'
@@ -18,12 +18,16 @@ import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
 import { BOARD_STORE, createBoardStore } from './state/boardStore'
+import { createDayStore, DAY_STORE } from './state/dayStore'
+import { createTodoActions } from './state/todoActions'
 import { hasFinePointer } from './viewport'
 
-const props = defineProps<{ repository: BoardRepository }>()
+const props = defineProps<{ repository: BoardRepository; dayRepository: DayRepository }>()
 
 const store = createBoardStore(props.repository)
 provide(BOARD_STORE, store)
+const dayStore = createDayStore(props.dayRepository, store, createTodoActions(store, props.repository))
+provide(DAY_STORE, dayStore)
 const board = store.board
 
 /* ---------- layout and camera ---------- */

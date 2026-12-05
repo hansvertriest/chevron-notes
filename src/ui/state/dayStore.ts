@@ -1,0 +1,422 @@
+import { computed, inject, readonly, ref, shallowRef, watch, type InjectionKey } from 'vue'
+import {
+  addItem,
+  carryOver,
+  createDay,
+  DEFAULT_BLOCK_MINUTES,
+  DomainError,
+  itemById,
+  itemByRef,
+  localDate,
+  minuteOfDay,
+  moveBlock,
+  nextFreeSlot,
+  planBlock,
+  reconcile,
+  removeItem,
+  resizeBlock,
+  systemContext,
+  TODOS_BOARD_ID,
+  unplan,
+  type BoardId,
+  type Context,
+  type DayPlan,
+  type LocalDate,
+  type NoteState,
+  type PlanItem,
+  type TodoRef,
+} from '../../domain'
+import { RepositoryUnavailableError, type DayRepository, type TodoIndexEntry } from '../../storage'
+import type { LoadState, SaveState } from './boardStore'
+import type { OpenBoard, TodoActions } from './todoActions'
+
+/**
+ * Today's plan and the backlog it is planned from.
+ *
+ * The plan is one file per date. The first time the app needs today, the
+ * store loads it, or creates it by carrying over the most recent earlier day.
+ * Every change goes through a pure command in `day.ts` and is saved as the
+ * whole file, one save at a time, like the board store.
+ *
+ * The backlog is every open TODO on every board: the server's index, with the
+ * open board's live notes in place of that board's entries. Whenever either
+ * changes, the plan is reconciled with it: a todo whose label is gone is done,
+ * and one whose note is gone is shown as deleted.
+ */
+
+export interface BacklogEntry {
+  ref: TodoRef
+  text: string
+  estimate?: number
+  boardName: string
+}
+
+export interface BacklogGroup {
+  boardId: BoardId
+  boardName: string
+  entries: BacklogEntry[]
+}
+
+export type ItemState = 'open' | 'done' | 'deleted'
+
+const key = (ref: TodoRef) => `${ref.boardId}\u0000${ref.noteId}`
+
+export function createDayStore(
+  repo: DayRepository,
+  boards: OpenBoard,
+  actions: Pick<TodoActions, 'setDone' | 'setEstimate' | 'readBoard'>,
+  ctx: Context = systemContext,
+) {
+  const plan = shallowRef<DayPlan | null>(null)
+  const index = shallowRef<TodoIndexEntry[]>([])
+  /** Todos whose note (or board) no longer exists, by `key`. */
+  const deleted = shallowRef(new Set<string>())
+  const loadState = ref<LoadState | 'idle'>('idle')
+  const loadError = ref<string | null>(null)
+  const saveState = ref<SaveState>('saved')
+  const saveError = ref<string | null>(null)
+  /** The last thing that went wrong outside loading and saving, for a toast. */
+  const notice = ref<string | null>(null)
+
+  let saving: Promise<void> | null = null
+  let dirty = false
+  /** Counts local changes, so a refetch that raced one is dropped. */
+  let version = 0
+  let loading: Promise<void> | null = null
+
+  const today = (): LocalDate => localDate(new Date(ctx.now()))
+  const nowMinute = () => minuteOfDay(new Date(ctx.now()))
+
+  /* ---------- the backlog ---------- */
+
+  const liveBoard = () => (boards.loadState.value === 'ready' ? boards.board.value : null)
+
+  /** Every open todo: the index, with the open board's live notes instead of its stale entries. */
+  const openTodos = computed<BacklogEntry[]>(() => {
+    const live = liveBoard()
+    const fromIndex = index.value
+      .filter((e) => e.boardId !== live?.id)
+      .map((e) => ({
+        ref: { boardId: e.boardId, noteId: e.noteId },
+        text: e.text,
+        boardName: e.boardName,
+        ...(e.estimate ? { estimate: e.estimate } : {}),
+      }))
+    const fromLive = (live?.notes ?? [])
+      .filter((n) => n.labels?.includes('todo'))
+      .map((n) => ({
+        ref: { boardId: live!.id, noteId: n.id },
+        text: n.text,
+        boardName: live!.name,
+        ...(n.estimate ? { estimate: n.estimate } : {}),
+      }))
+    return [...fromIndex, ...fromLive]
+  })
+  const openByKey = computed(() => new Map(openTodos.value.map((e) => [key(e.ref), e])))
+
+  /** Open todos not on today yet, by board: Todos first, then the open board, then by name. */
+  const backlog = computed<BacklogGroup[]>(() => {
+    const p = plan.value
+    const groups = new Map<BoardId, BacklogGroup>()
+    for (const e of openTodos.value) {
+      if (p && itemByRef(p, e.ref)) continue
+      let g = groups.get(e.ref.boardId)
+      if (!g) groups.set(e.ref.boardId, (g = { boardId: e.ref.boardId, boardName: e.boardName, entries: [] }))
+      g.entries.push(e)
+    }
+    const rank = (g: BacklogGroup) => (g.boardId === TODOS_BOARD_ID ? 0 : g.boardId === liveBoard()?.id ? 1 : 2)
+    return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.boardName.localeCompare(b.boardName))
+  })
+
+  const estimateOf = (ref: TodoRef) => openByKey.value.get(key(ref))?.estimate
+  const boardNameOf = (ref: TodoRef) =>
+    openByKey.value.get(key(ref))?.boardName ?? index.value.find((e) => e.boardId === ref.boardId)?.boardName
+
+  function itemState(item: PlanItem): ItemState {
+    if (deleted.value.has(key(item.ref))) return 'deleted'
+    return item.doneAt ? 'done' : 'open'
+  }
+
+  /* ---------- loading ---------- */
+
+  function failLoad(e: unknown) {
+    loadState.value = e instanceof RepositoryUnavailableError ? 'offline' : 'error'
+    loadError.value = e instanceof Error ? e.message : String(e)
+  }
+
+  /**
+   * Today's plan for a date that has no file yet: carried over from the most
+   * recent earlier day that has one, or empty.
+   */
+  async function createToday(date: LocalDate): Promise<DayPlan> {
+    const prevDate = (await repo.listDays()).find((d) => d < date)
+    const prev = prevDate ? await repo.loadDay(prevDate) : null
+    if (!prev) return createDay(date)
+    return carryOver(prev, date, (ref) => openByKey.value.has(key(ref)), ctx)
+  }
+
+  /** Loads today (creating it when needed) and the todo index. */
+  function load(): Promise<void> {
+    if (loading) return loading
+    loading = (async () => {
+      if (loadState.value !== 'ready') loadState.value = 'loading'
+      loadError.value = null
+      try {
+        const date = today()
+        const [day, todos] = await Promise.all([repo.loadDay(date), repo.todos()])
+        index.value = todos
+        const created = !day
+        plan.value = day ?? (await createToday(date))
+        version++
+        loadState.value = 'ready'
+        if (created) void save()
+        await reconcileAll()
+      } catch (e) {
+        failLoad(e)
+      } finally {
+        loading = null
+      }
+    })()
+    return loading
+  }
+
+  /** Loads the first time only; later calls refresh. */
+  function ensureLoaded(): Promise<void> {
+    return loadState.value === 'idle' ? load() : refresh()
+  }
+
+  /**
+   * Fetches the plan and the index again, for changes made on another device.
+   * A new day loads (and carries over) instead. Local changes that are not
+   * saved yet win over the fetched plan.
+   */
+  async function refresh(): Promise<void> {
+    if (loading) return loading
+    if (loadState.value !== 'ready' || !plan.value || plan.value.date !== today()) return load()
+    const before = version
+    try {
+      const [day, todos] = await Promise.all([repo.loadDay(plan.value.date), repo.todos()])
+      index.value = todos
+      const unsaved = dirty || saving || saveState.value === 'failed'
+      if (day && version === before && !unsaved) plan.value = day
+    } catch {
+      // A refresh that fails changes nothing; the next one may work.
+      return
+    }
+    await reconcileAll()
+  }
+
+  /* ---------- reconciling with the notes ---------- */
+
+  /** What the index and the open board say about a todo, when they know. */
+  function knownState(ref: TodoRef): { state: NoteState; text?: string } | undefined {
+    const open = openByKey.value.get(key(ref))
+    if (open) return { state: 'open', text: open.text }
+    const live = liveBoard()
+    if (live?.id === ref.boardId) {
+      const note = live.notes.find((n) => n.id === ref.noteId)
+      return note ? { state: 'closed', text: note.text } : { state: 'deleted' }
+    }
+    return undefined
+  }
+
+  /** Applies what is known, marks deleted todos, and saves when the plan changed. */
+  function apply(seen: (ref: TodoRef) => { state: NoteState; text?: string } | undefined) {
+    const p = plan.value
+    if (!p) return
+    const gone = new Set(deleted.value)
+    for (const i of p.items) {
+      const s = seen(i.ref)
+      if (s?.state === 'deleted') gone.add(key(i.ref))
+      else if (s) gone.delete(key(i.ref))
+    }
+    if (gone.size !== deleted.value.size || [...gone].some((k) => !deleted.value.has(k))) deleted.value = gone
+    const next = reconcile(p, seen, ctx.now())
+    if (next !== p) change(next)
+  }
+
+  /** Reconciles from the index and the open board only; no requests. */
+  function reconcileKnown() {
+    apply(knownState)
+  }
+
+  /**
+   * Reconciles every item: what the index and open board don't cover (a todo
+   * done or deleted on another board) is looked up on its board.
+   */
+  async function reconcileAll() {
+    const p = plan.value
+    if (!p) return
+    const looked = new Map<string, { state: NoteState; text?: string }>()
+    const unknownBoards = new Set(p.items.filter((i) => !knownState(i.ref)).map((i) => i.ref.boardId))
+    for (const boardId of unknownBoards) {
+      try {
+        const b = await actions.readBoard(boardId)
+        for (const i of p.items.filter((x) => x.ref.boardId === boardId)) {
+          const note = b?.notes.find((n) => n.id === i.ref.noteId)
+          const open = note?.labels?.includes('todo')
+          looked.set(key(i.ref), note ? { state: open ? 'open' : 'closed', text: note.text } : { state: 'deleted' })
+        }
+      } catch {
+        // Unknown for now; left as it is.
+      }
+    }
+    apply((ref) => knownState(ref) ?? looked.get(key(ref)))
+  }
+
+  // The open board changes live (the canvas, the editor, the overview).
+  watch([() => boards.board.value, () => boards.loadState.value], reconcileKnown)
+
+  /* ---------- saving ---------- */
+
+  function save(): Promise<void> {
+    dirty = true
+    if (saving) return saving
+    saving = (async () => {
+      while (dirty) {
+        dirty = false
+        const snapshot = plan.value
+        if (!snapshot) break
+        saveState.value = 'saving'
+        try {
+          await repo.saveDay(snapshot)
+          saveError.value = null
+        } catch (e) {
+          saveState.value = 'failed'
+          saveError.value = e instanceof Error ? e.message : String(e)
+          dirty = false
+          saving = null
+          return
+        }
+      }
+      saveState.value = 'saved'
+      saving = null
+    })()
+    return saving
+  }
+
+  function change(next: DayPlan) {
+    plan.value = next
+    version++
+    void save()
+  }
+
+  /* ---------- commands ---------- */
+
+  /** Runs a command on the plan; a domain error becomes the notice instead of a crash. */
+  function run(f: (p: DayPlan) => DayPlan): boolean {
+    const p = plan.value
+    if (!p) return false
+    try {
+      const next = f(p)
+      if (next !== p) change(next)
+      return true
+    } catch (e) {
+      if (!(e instanceof DomainError)) throw e
+      notice.value = e.message
+      return false
+    }
+  }
+
+  /** The plan with the todo on it, and its item. */
+  function withItem(p: DayPlan, ref: TodoRef): { p: DayPlan; item: PlanItem } {
+    const text = openByKey.value.get(key(ref))?.text ?? itemByRef(p, ref)?.text ?? ''
+    const added = addItem(p, ref, text, ctx)
+    return { p: added, item: itemByRef(added, ref)! }
+  }
+
+  /** A block's length when it is first planned: its own, the note's estimate, or the default. */
+  const lengthFor = (item: PlanItem) => item.block?.minutes ?? estimateOf(item.ref) ?? DEFAULT_BLOCK_MINUTES
+
+  function reportAsync(task: Promise<unknown>, what: string) {
+    task.catch((e) => (notice.value = `${what}: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
+  return {
+    plan: computed(() => plan.value),
+    backlog,
+    loadState: readonly(loadState),
+    loadError: readonly(loadError),
+    saveState: readonly(saveState),
+    saveError: readonly(saveError),
+    notice,
+    load,
+    ensureLoaded,
+    refresh,
+    retrySave: save,
+    whenSaved: () => saving ?? Promise.resolve(),
+    itemState,
+    estimateOf,
+    boardNameOf,
+    nowMinute,
+
+    /** Puts a todo on today, unplanned. */
+    addToday(ref: TodoRef) {
+      run((p) => withItem(p, ref).p)
+    },
+    /** Plans a todo (adding it to today) at `start`, at its block's or estimate's length. */
+    planAt(ref: TodoRef, start: number) {
+      run((p) => {
+        const { p: added, item } = withItem(p, ref)
+        return planBlock(added, item.id, start, lengthFor(item))
+      })
+    },
+    /** Plans a todo in the first free slot from now on. False when the day is full. */
+    planNext(ref: TodoRef): boolean {
+      let fitted = true
+      run((p) => {
+        const { p: added, item } = withItem(p, ref)
+        const minutes = lengthFor(item)
+        const start = nextFreeSlot(added, minutes, nowMinute())
+        if (start === null) {
+          fitted = false
+          notice.value = 'There is no free slot left today.'
+          return p
+        }
+        return planBlock(added, item.id, start, minutes)
+      })
+      return fitted
+    },
+    move(itemId: string, start: number) {
+      run((p) => moveBlock(p, itemId, start))
+    },
+    /** Changes a block's length; a todo without an estimate takes it as its estimate. */
+    resize(itemId: string, minutes: number) {
+      const ok = run((p) => resizeBlock(p, itemId, minutes))
+      const item = plan.value && itemById(plan.value, itemId)
+      if (!ok || !item?.block || estimateOf(item.ref) !== undefined || itemState(item) !== 'open') return
+      const length = item.block.minutes
+      index.value = index.value.map((e) =>
+        e.boardId === item.ref.boardId && e.noteId === item.ref.noteId ? { ...e, estimate: length } : e,
+      )
+      reportAsync(actions.setEstimate(item.ref, length), 'Saving the estimate failed')
+    },
+    unplan(itemId: string) {
+      run((p) => unplan(p, itemId))
+    },
+    remove(itemId: string) {
+      run((p) => removeItem(p, itemId))
+    },
+    /** Finishes a todo by removing its TODO label, wherever its note is. */
+    async markDone(ref: TodoRef) {
+      try {
+        await actions.setDone(ref, true)
+      } catch (e) {
+        notice.value = `Marking it done failed: ${e instanceof Error ? e.message : String(e)}`
+        return
+      }
+      index.value = index.value.filter((e) => !(e.boardId === ref.boardId && e.noteId === ref.noteId))
+      apply((r) => (r.boardId === ref.boardId && r.noteId === ref.noteId ? { state: 'closed' } : knownState(r)))
+    },
+  }
+}
+
+export type DayStore = ReturnType<typeof createDayStore>
+
+export const DAY_STORE: InjectionKey<DayStore> = Symbol('dayStore')
+
+export function useDayStore(): DayStore {
+  const store = inject(DAY_STORE)
+  if (!store) throw new Error('No day store provided')
+  return store
+}

@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
+import {
+  addItem,
+  applyChain,
+  createBoard,
+  createDay,
+  planBlock,
+  TODOS_BOARD_ID,
+  type Board,
+  type Context,
+  type DayPlan,
+  type TodoRef,
+} from '../../domain'
+import { createBoardStore } from './boardStore'
+import { createDayStore } from './dayStore'
+import { FakeBoardRepo, FakeDayRepo } from './fakeRepos'
+import { createTodoActions } from './todoActions'
+
+/** A context whose clock reads a local time, so tests pass in any time zone. */
+function clockAt(y: number, m: number, d: number, h = 10, min = 0): Context & { set(date: Date): void } {
+  let now = new Date(y, m - 1, d, h, min)
+  let n = 0
+  return {
+    newId: () => `id${++n}`,
+    now: () => now.toISOString(),
+    set(date: Date) {
+      now = date
+    },
+  }
+}
+
+/** Stores a board with one note per text; texts starting with `TODO:` are todos. */
+async function storeBoard(repo: FakeBoardRepo, ctx: Context, name: string, texts: string[], id?: string) {
+  let board: Board = { ...createBoard(ctx, name), ...(id ? { id } : {}) }
+  const ids: string[] = []
+  for (const t of texts) {
+    const todo = t.startsWith('TODO: ')
+    const r = applyChain(board, { nodes: [{ kind: 'new', text: todo ? t.slice(6) : t, ...(todo ? { labels: ['todo' as const] } : {}) }], links: [] }, ctx)
+    board = r.board
+    ids.push(r.createdNoteIds[0]!)
+  }
+  await repo.save(board)
+  return { board, refs: ids.map((noteId): TodoRef => ({ boardId: board.id, noteId })) }
+}
+
+async function setup(ctx: Context) {
+  const boardRepo = new FakeBoardRepo()
+  const dayRepo = new FakeDayRepo(boardRepo)
+  const boards = createBoardStore(boardRepo, ctx)
+  const actions = createTodoActions(boards, boardRepo)
+  const day = createDayStore(dayRepo, boards, actions, ctx)
+  return { boardRepo, dayRepo, boards, actions, day }
+}
+
+const texts = (p: DayPlan | null | undefined) => p?.items.map((i) => i.text)
+
+describe('dayStore', () => {
+  it('creates today empty when there is no earlier day, and saves it', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo } = await setup(ctx)
+    await day.load()
+    expect(day.loadState.value).toBe('ready')
+    expect(day.plan.value?.date).toBe('2026-12-05')
+    await day.whenSaved()
+    expect(dayRepo.days.has('2026-12-05')).toBe(true)
+  })
+
+  it('creates today by carrying over the most recent earlier day', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: open one', 'closed one', 'TODO: unticked'])
+    let prev = createDay('2026-12-02')
+    for (const [i, ref] of refs.entries()) prev = addItem(prev, ref, ['open one', 'closed one', 'unticked'][i]!, ctx)
+    prev = planBlock(prev, prev.items[0]!.id, 600, 30)
+    prev = { ...prev, items: prev.items.map((i) => (i.text === 'unticked' ? { ...i, carry: false } : i)) }
+    dayRepo.days.set('2026-12-02', prev)
+    dayRepo.days.set('2026-11-30', addItem(createDay('2026-11-30'), refs[1]!, 'older', ctx))
+
+    await day.load()
+    expect(texts(day.plan.value)).toEqual(['open one'])
+    expect(day.plan.value?.items[0]).toMatchObject({ block: null, carriedFrom: '2026-12-02' })
+    await day.whenSaved()
+    expect(texts(dayRepo.days.get('2026-12-05'))).toEqual(['open one'])
+  })
+
+  it('loads an existing day as it is', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    dayRepo.days.set('2026-12-05', addItem(createDay('2026-12-05'), refs[0]!, 'a', ctx))
+    dayRepo.days.set('2026-12-04', addItem(createDay('2026-12-04'), refs[0]!, 'never carried', ctx))
+    await day.load()
+    expect(texts(day.plan.value)).toEqual(['a'])
+    expect(dayRepo.saves).toHaveLength(0)
+  })
+
+  it('groups the backlog by board, Todos first, and leaves out what is on today', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, boardRepo } = await setup(ctx)
+    await storeBoard(boardRepo, ctx, 'Zeta', ['TODO: z1'])
+    await storeBoard(boardRepo, ctx, 'Alpha', ['TODO: a1', 'plain note', 'TODO: a2'])
+    await storeBoard(boardRepo, ctx, 'Todos', ['TODO: t1'], TODOS_BOARD_ID)
+    await day.load()
+    expect(day.backlog.value.map((g) => [g.boardName, g.entries.map((e) => e.text)])).toEqual([
+      ['Todos', ['t1']],
+      ['Alpha', ['a1', 'a2']],
+      ['Zeta', ['z1']],
+    ])
+    day.addToday(day.backlog.value[1]!.entries[0]!.ref)
+    expect(day.backlog.value[1]!.entries.map((e) => e.text)).toEqual(['a2'])
+  })
+
+  it('uses the open board’s live notes instead of its index entries', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, boards, boardRepo } = await setup(ctx)
+    const { board } = await storeBoard(boardRepo, ctx, 'Live', ['TODO: stored'])
+    await boards.load(board.id)
+    await day.load()
+    boards.addChain({ nodes: [{ kind: 'new', text: 'typed just now', labels: ['todo'] }], links: [] })
+    // Not saved yet, so the index can't know it; the backlog does.
+    expect(day.backlog.value[0]!.entries.map((e) => e.text)).toEqual(['stored', 'typed just now'])
+  })
+
+  it('plans with the estimate, moves, resizes, unplans and plans the next free slot', async () => {
+    const ctx = clockAt(2026, 12, 5, 9, 50)
+    const { day, boards, boardRepo } = await setup(ctx)
+    const { board, refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b', 'TODO: c'])
+    await boards.load(board.id)
+    boards.setNoteEstimate(refs[0]!.noteId, 20)
+    await day.load()
+
+    day.planAt(refs[0]!, 630)
+    const a = () => day.plan.value!.items[0]!
+    expect(a().block).toEqual({ start: 630, minutes: 20 })
+    day.move(a().id, 660)
+    expect(a().block?.start).toBe(660)
+    day.unplan(a().id)
+    expect(a().block).toBeNull()
+
+    // No estimate: the default length, and the resize becomes the estimate.
+    expect(day.planNext(refs[1]!)).toBe(true)
+    const b = day.plan.value!.items[1]!
+    expect(b.block).toEqual({ start: 600, minutes: 30 })
+    day.resize(b.id, 45)
+    expect(day.plan.value!.items[1]!.block?.minutes).toBe(45)
+    expect(boards.board.value.notes.find((n) => n.id === refs[1]!.noteId)?.estimate).toBe(45)
+    expect(day.estimateOf(refs[1]!)).toBe(45)
+
+    // The next free slot skips the busy block.
+    day.planNext(refs[2]!)
+    expect(day.plan.value!.items[2]!.block?.start).toBe(645)
+  })
+
+  it('queues saves and retries a failed one', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b', 'TODO: c'])
+    await day.load()
+    await day.whenSaved()
+    dayRepo.saves = []
+    for (const r of refs) day.addToday(r)
+    await day.whenSaved()
+    // The first change saves at once; the two made during it are saved together after it.
+    expect(dayRepo.saves.map((p) => p.items.length)).toEqual([1, 3])
+
+    dayRepo.failSaves = true
+    day.planAt(refs[0]!, 600)
+    await day.whenSaved()
+    expect(day.saveState.value).toBe('failed')
+    dayRepo.failSaves = false
+    await day.retrySave()
+    expect(day.saveState.value).toBe('saved')
+    expect(dayRepo.days.get('2026-12-05')?.items[0]?.block?.start).toBe(600)
+  })
+
+  it('marks items done when the label goes, open when it is back, and deleted when the note goes', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, boards, boardRepo, dayRepo } = await setup(ctx)
+    const open = await storeBoard(boardRepo, ctx, 'Open', ['TODO: here', 'TODO: deleted here'])
+    const other = await storeBoard(boardRepo, ctx, 'Other', ['TODO: there', 'TODO: gone there'])
+    let plan = createDay('2026-12-05')
+    for (const [ref, t] of [
+      [open.refs[0]!, 'here'],
+      [open.refs[1]!, 'deleted here'],
+      [other.refs[0]!, 'there'],
+      [other.refs[1]!, 'gone there'],
+    ] as const)
+      plan = addItem(plan, ref, t, ctx)
+    dayRepo.days.set('2026-12-05', plan)
+    await boards.load(open.board.id)
+    await day.load()
+    const state = (i: number) => day.itemState(day.plan.value!.items[i]!)
+    expect([0, 1, 2, 3].map(state)).toEqual(['open', 'open', 'open', 'open'])
+
+    // On the open board: live, without a refresh.
+    boards.setNoteLabels(open.refs[0]!.noteId, [])
+    boards.deleteNote(open.refs[1]!.noteId)
+    await nextTick()
+    expect([state(0), state(1)]).toEqual(['done', 'deleted'])
+    boards.setNoteLabels(open.refs[0]!.noteId, ['todo'])
+    await nextTick()
+    expect(state(0)).toBe('open')
+
+    // On another board: picked up by the next refresh, by looking at that board.
+    const b = boardRepo.stored.get(other.board.id)!
+    await boardRepo.save({
+      ...b,
+      notes: b.notes.filter((n) => n.id !== other.refs[1]!.noteId).map((n) => ({ ...n, labels: [], text: 'there, renamed' })),
+    })
+    await day.refresh()
+    expect([state(2), state(3)]).toEqual(['done', 'deleted'])
+    expect(day.plan.value!.items[2]!.text).toBe('there, renamed')
+  })
+
+  it('marks a todo on another board done through its label', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, boardRepo, actions } = await setup(ctx)
+    const { board, refs } = await storeBoard(boardRepo, ctx, 'Other', ['TODO: a'])
+    await day.load()
+    day.addToday(refs[0]!)
+    await day.markDone(refs[0]!)
+    await actions.whenWritten()
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('done')
+    expect(boardRepo.stored.get(board.id)!.notes[0]!.labels).toBeUndefined()
+    expect(day.backlog.value).toEqual([])
+  })
+
+  it('takes a refetched plan unless it has unsaved changes, and reloads on a new day', async () => {
+    const ctx = clockAt(2026, 12, 5, 23, 50)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+    await day.load()
+    await day.whenSaved()
+    // Another device adds a todo.
+    dayRepo.days.set('2026-12-05', addItem(dayRepo.days.get('2026-12-05')!, refs[0]!, 'a', ctx))
+    await day.refresh()
+    expect(texts(day.plan.value)).toEqual(['a'])
+
+    // A local change not yet saved is kept.
+    dayRepo.failSaves = true
+    day.addToday(refs[1]!)
+    await day.whenSaved()
+    await day.refresh()
+    expect(texts(day.plan.value)).toEqual(['a', 'b'])
+    dayRepo.failSaves = false
+    await day.retrySave()
+
+    ctx.set(new Date(2026, 11, 6, 0, 5))
+    await day.refresh()
+    expect(day.plan.value?.date).toBe('2026-12-06')
+    expect(day.plan.value?.items.map((i) => i.carriedFrom)).toEqual(['2026-12-05', '2026-12-05'])
+  })
+})
