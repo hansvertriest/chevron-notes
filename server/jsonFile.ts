@@ -2,11 +2,11 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /**
- * The board as one JSON file. Writes go to a temporary file first and are
- * renamed over the old one, so a crash never leaves half a board behind.
+ * One JSON document as a file. Writes go to a temporary file first and are
+ * renamed over the old one, so a crash never leaves half a document behind.
  * Writes are queued so two saves can't interleave.
  */
-export class BoardFile {
+export class JsonFile {
   private queue: Promise<unknown> = Promise.resolve()
 
   readonly path: string
@@ -15,7 +15,7 @@ export class BoardFile {
     this.path = path
   }
 
-  /** The stored JSON text, or null when there is no board yet. */
+  /** The stored JSON text, or null when there is no file yet. */
   async read(): Promise<string | null> {
     try {
       return await readFile(this.path, 'utf8')

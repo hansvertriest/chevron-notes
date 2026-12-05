@@ -3,21 +3,23 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyChain, createBoard } from '../src/domain'
+import { applyChain, createBoard, createDay } from '../src/domain'
 import { testContext } from '../src/domain/testing'
 import { BoardNotFoundError, HttpBoardRepository } from '../src/storage'
 import { createApi } from './app.ts'
-import { BoardFolder } from './boardFolder.ts'
+import { BOARD_ID, DAY_ID, JsonFolder } from './jsonFolder.ts'
 
 let dir: string
-let folder: BoardFolder
+let folder: JsonFolder
+let days: JsonFolder
 let base: string
 let close: () => Promise<void>
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'chevron-'))
-  folder = new BoardFolder(join(dir, 'nested', 'boards'))
-  const server = createApi(folder)
+  folder = new JsonFolder(join(dir, 'nested', 'boards'), BOARD_ID)
+  days = new JsonFolder(join(dir, 'nested', 'days'), DAY_ID)
+  const server = createApi({ boards: folder, days })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`
   close = () => new Promise((r) => server.close(() => r()))
@@ -73,7 +75,81 @@ describe('local API', () => {
   })
 })
 
-describe('BoardFolder.adopt', () => {
+const json = (body: unknown) => JSON.stringify(body)
+const putDay = (date: string, body: string) => fetch(`${base}/days/${date}`, { method: 'PUT', body })
+
+describe('days API', () => {
+  it('stores, reads and lists days, newest first', async () => {
+    expect(await (await fetch(`${base}/days`)).json()).toEqual([])
+    expect((await fetch(`${base}/days/2026-12-05`)).status).toBe(404)
+    for (const date of ['2026-12-03', '2026-12-05', '2026-11-30'])
+      expect((await putDay(date, json(createDay(date)))).status).toBe(204)
+    const day = { ...createDay('2026-12-05'), wrappedAt: '2026-12-05T17:30:00.000Z' }
+    expect((await putDay('2026-12-05', json(day))).status).toBe(204)
+    expect(await (await fetch(`${base}/days/2026-12-05`)).json()).toEqual(day)
+    expect(await (await fetch(`${base}/days`)).json()).toEqual(['2026-12-05', '2026-12-03', '2026-11-30'])
+    expect(await readFile(join(days.dir, '2026-12-05.json'), 'utf8')).toContain('"wrappedAt"')
+  })
+
+  it('refuses bad dates, mismatched dates and bodies that are not a day', async () => {
+    for (const bad of ['2026-13-01', '2026-02-30', '20261205', 'today', '..%2Fx'])
+      expect((await fetch(`${base}/days/${bad}`)).status).toBe(400)
+    expect((await putDay('2026-12-05', json(createDay('2026-12-04')))).status).toBe(400)
+    expect((await putDay('2026-12-05', 'nope')).status).toBe(400)
+    expect((await putDay('2026-12-05', json({ date: '2026-12-05' }))).status).toBe(400)
+    expect((await fetch(`${base}/days/2026-12-05`, { method: 'DELETE' })).status).toBe(405)
+    expect((await fetch(`${base}/days`, { method: 'POST' })).status).toBe(405)
+  })
+
+  it('leaves foreign files in the days folder out of the list', async () => {
+    await putDay('2026-12-05', json(createDay('2026-12-05')))
+    await writeFile(join(days.dir, 'notes.json'), '{}')
+    await writeFile(join(days.dir, '2026-02-30.json'), '{}')
+    expect(await (await fetch(`${base}/days`)).json()).toEqual(['2026-12-05'])
+  })
+})
+
+describe('todos API', () => {
+  it('lists the open todos of every board and skips broken files', async () => {
+    const ctx = testContext()
+    const repo = new HttpBoardRepository(base)
+    const work = applyChain(
+      createBoard(ctx, 'Work'),
+      {
+        nodes: [
+          { kind: 'new', text: 'review PR', labels: ['todo'] },
+          { kind: 'new', text: 'why slow', labels: ['question'] },
+        ],
+        links: [{ typeId: 'plain', canonical: true }],
+      },
+      ctx,
+    ).board
+    const withEstimate = { ...work, notes: work.notes.map((n) => (n.text === 'review PR' ? { ...n, estimate: 20 } : n)) }
+    const todos = applyChain(
+      createBoard(ctx, 'Todos'),
+      { nodes: [{ kind: 'new', text: 'call dentist', labels: ['todo', 'question'] }], links: [] },
+      ctx,
+    ).board
+    await repo.save(withEstimate)
+    await repo.save(todos)
+    await writeFile(join(folder.dir, 'broken.json'), '{ half a bo')
+    await writeFile(join(folder.dir, 'odd.json'), '{"name":"Odd","notes":"none"}')
+
+    const index = (await (await fetch(`${base}/todos`)).json()) as { noteId: string }[]
+    const sorted = [...index].sort((a, b) => a.noteId.localeCompare(b.noteId))
+    const review = withEstimate.notes.find((n) => n.text === 'review PR')!
+    const dentist = todos.notes[0]!
+    expect(sorted).toEqual(
+      [
+        { boardId: withEstimate.id, boardName: 'Work', noteId: review.id, text: 'review PR', estimate: 20, createdAt: review.createdAt },
+        { boardId: todos.id, boardName: 'Todos', noteId: dentist.id, text: 'call dentist', createdAt: dentist.createdAt },
+      ].sort((a, b) => a.noteId.localeCompare(b.noteId)),
+    )
+    expect((await fetch(`${base}/todos`, { method: 'PUT' })).status).toBe(405)
+  })
+})
+
+describe('JsonFolder.adopt', () => {
   it('moves the old single board.json into the folder', async () => {
     const board = createBoard(testContext(), 'Old')
     const legacy = join(dir, 'board.json')
@@ -81,6 +157,6 @@ describe('BoardFolder.adopt', () => {
     await writeFile(legacy, JSON.stringify(board))
     expect(await folder.adopt(legacy)).toBe(board.id)
     expect(await folder.adopt(legacy)).toBeNull()
-    expect(await folder.list()).toMatchObject([{ id: board.id, name: 'Old' }])
+    expect(await folder.entries()).toMatchObject([{ id: board.id, data: { name: 'Old' } }])
   })
 })

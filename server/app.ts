@@ -1,15 +1,20 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { isBoardId, type BoardFolder } from './boardFolder.ts'
+import type { JsonFolder } from './jsonFolder.ts'
 
 /**
- * The tiny local API. It stores the board JSON it is given and knows nothing
- * about the domain beyond a basic shape check; validation lives in the app.
+ * The tiny local API. It stores the JSON it is given and knows nothing about
+ * the domain beyond a basic shape check; validation lives in the app.
  *
  *   GET    /api/health      → 200
  *   GET    /api/boards      → 200 [{ id, name, updatedAt }], most recent first
  *   GET    /api/boards/:id  → 200 board JSON, or 404
  *   PUT    /api/boards/:id  → 204 after the board is written (its `id` must match)
  *   DELETE /api/boards/:id  → 204, or 404
+ *   GET    /api/todos       → 200 [{ boardId, boardName, noteId, text, estimate?, createdAt }],
+ *                             every note with the `todo` label on any board
+ *   GET    /api/days        → 200 ['YYYY-MM-DD', …], newest first
+ *   GET    /api/days/:date  → 200 day JSON, or 404
+ *   PUT    /api/days/:date  → 204 after the day is written (its `date` must match)
  *
  * Every response carries `X-Chevron-Api`, so the app can tell this API's
  * answers from a dev proxy's error page when the API isn't running.
@@ -19,62 +24,147 @@ export const API_HEADER = 'X-Chevron-Api'
 
 const MAX_BODY = 5 * 1024 * 1024
 
-export function createApi(boards: BoardFolder): Server {
+export interface Folders {
+  boards: JsonFolder
+  days: JsonFolder
+}
+
+export function createApi(folders: Folders): Server {
   return createServer((req, res) => {
     res.setHeader(API_HEADER, '1')
-    handle(boards, req, res).catch((e: unknown) => {
+    handle(folders, req, res).catch((e: unknown) => {
       console.error(e)
       send(res, 500, { error: 'Internal error' })
     })
   })
 }
 
-async function handle(boards: BoardFolder, req: IncomingMessage, res: ServerResponse) {
+async function handle({ boards, days }: Folders, req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true })
+  const path = url.pathname
+  if (path === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true })
 
-  if (url.pathname === '/api/boards') {
+  if (path === '/api/boards') {
     if (req.method !== 'GET') return notAllowed(res, 'GET')
-    return send(res, 200, await boards.list())
+    return send(res, 200, await boardList(boards))
   }
 
-  const match = /^\/api\/boards\/([^/]+)$/.exec(url.pathname)
-  if (!match) return send(res, 404, { error: 'Not found' })
-  const id = decodeURIComponent(match[1]!)
-  if (!isBoardId(id)) return send(res, 400, { error: 'Bad board id' })
+  if (path === '/api/todos') {
+    if (req.method !== 'GET') return notAllowed(res, 'GET')
+    return send(res, 200, await todoIndex(boards))
+  }
 
+  if (path === '/api/days') {
+    if (req.method !== 'GET') return notAllowed(res, 'GET')
+    return send(res, 200, (await days.ids()).filter(isRealDate).sort().reverse())
+  }
+
+  const board = /^\/api\/boards\/([^/]+)$/.exec(path)
+  if (board) {
+    const id = decodeURIComponent(board[1]!)
+    if (!boards.isId(id)) return send(res, 400, { error: 'Bad board id' })
+    return document(boards, id, 'id', 'board', req, res, true)
+  }
+
+  const day = /^\/api\/days\/([^/]+)$/.exec(path)
+  if (day) {
+    const date = decodeURIComponent(day[1]!)
+    if (!days.isId(date) || !isRealDate(date)) return send(res, 400, { error: 'Bad date, expected YYYY-MM-DD' })
+    return document(days, date, 'date', 'day', req, res, false)
+  }
+
+  send(res, 404, { error: 'Not found' })
+}
+
+/** GET and PUT (and DELETE when allowed) on one document whose `key` field must match the URL. */
+async function document(
+  folder: JsonFolder,
+  id: string,
+  key: 'id' | 'date',
+  what: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  deletable: boolean,
+) {
   if (req.method === 'GET') {
-    const json = await boards.read(id)
-    if (json === null) return send(res, 404, { error: 'No such board' })
+    const json = await folder.read(id)
+    if (json === null) return send(res, 404, { error: `No such ${what}` })
     res.writeHead(200, { 'Content-Type': 'application/json' })
     return res.end(json)
   }
 
   if (req.method === 'PUT') {
     const body = await readBody(req)
-    if (body === null) return send(res, 413, { error: 'Board too large' })
+    if (body === null) return send(res, 413, { error: `${capitalize(what)} too large` })
     let data: unknown
     try {
       data = JSON.parse(body)
     } catch {
       return send(res, 400, { error: 'Invalid JSON' })
     }
-    if (typeof data !== 'object' || data === null || typeof (data as { schemaVersion?: unknown }).schemaVersion !== 'number')
-      return send(res, 400, { error: 'Not a board' })
-    if ((data as { id?: unknown }).id !== id) return send(res, 400, { error: 'Board id does not match the URL' })
-    await boards.write(id, JSON.stringify(data, null, 2) + '\n')
+    if (!isObject(data) || typeof data.schemaVersion !== 'number') return send(res, 400, { error: `Not a ${what}` })
+    if (data[key] !== id) return send(res, 400, { error: `${capitalize(what)} ${key} does not match the URL` })
+    await folder.write(id, JSON.stringify(data, null, 2) + '\n')
     res.writeHead(204)
     return res.end()
   }
 
-  if (req.method === 'DELETE') {
-    if (!(await boards.remove(id))) return send(res, 404, { error: 'No such board' })
+  if (req.method === 'DELETE' && deletable) {
+    if (!(await folder.remove(id))) return send(res, 404, { error: `No such ${what}` })
     res.writeHead(204)
     return res.end()
   }
 
-  notAllowed(res, 'GET, PUT, DELETE')
+  notAllowed(res, deletable ? 'GET, PUT, DELETE' : 'GET, PUT')
 }
+
+async function boardList(boards: JsonFolder) {
+  return (await boards.entries()).map(({ id, data, updatedAt }) => ({
+    id,
+    name: isObject(data) && typeof data.name === 'string' ? data.name : 'Untitled',
+    updatedAt,
+  }))
+}
+
+/**
+ * Every open todo on every board, read straight from the files: only the
+ * notes' `labels`, `text`, `estimate` and `createdAt` are looked at, and a
+ * board that doesn't look like one is skipped.
+ */
+async function todoIndex(boards: JsonFolder) {
+  const out: unknown[] = []
+  for (const { id, data } of await boards.entries()) {
+    if (!isObject(data) || !Array.isArray(data.notes)) continue
+    const boardName = typeof data.name === 'string' ? data.name : 'Untitled'
+    for (const n of data.notes) {
+      if (!isObject(n) || typeof n.id !== 'string' || typeof n.text !== 'string') continue
+      if (!Array.isArray(n.labels) || !n.labels.includes('todo')) continue
+      out.push({
+        boardId: id,
+        boardName,
+        noteId: n.id,
+        text: n.text,
+        ...(typeof n.estimate === 'number' ? { estimate: n.estimate } : {}),
+        createdAt: typeof n.createdAt === 'string' ? n.createdAt : '',
+      })
+    }
+  }
+  return out
+}
+
+/** `YYYY-MM-DD` that names a day on the calendar (not 2026-02-30). */
+function isRealDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
+  if (!m) return false
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return d.toISOString().slice(0, 10) === s
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+const capitalize = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
 function notAllowed(res: ServerResponse, allow: string) {
   res.setHeader('Allow', allow)
