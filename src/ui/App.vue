@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import type { ChainResult, NoteId, RelationId } from '../domain'
+import type { ChainResult, NoteId, RelationId, TodoRef } from '../domain'
 import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, type Point, type Size } from '../layout'
 import type { BoardRepository, DayRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
@@ -13,6 +13,8 @@ import LabelOverview from './chrome/LabelOverview.vue'
 import SaveStatus from './chrome/SaveStatus.vue'
 import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
+import ViewSwitch, { type View } from './chrome/ViewSwitch.vue'
+import DayView from './day/DayView.vue'
 import Sketch from './chrome/Sketch.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
@@ -67,16 +69,54 @@ watch(
   },
 )
 
-/* ---------- which board: kept in the URL, as #<board id> ---------- */
-const idFromHash = () => decodeURIComponent(location.hash.slice(1)) || null
+/* ---------- which board and view: kept in the URL, as #<board id> or #<board id>/day ---------- */
+/** Board ids never contain `/` (and it would be encoded), so `/day` is unambiguous. */
+function parseHash(): { id: string | null; view: View } {
+  const raw = location.hash.slice(1)
+  const day = raw.endsWith('/day')
+  return { id: decodeURIComponent(day ? raw.slice(0, -4) : raw) || null, view: day ? 'day' : 'canvas' }
+}
+const idFromHash = () => parseHash().id
 
-watch([() => board.value.id, store.loadState], ([id, state]) => {
-  if (state === 'ready' && idFromHash() !== id) history.replaceState(null, '', `#${encodeURIComponent(id)}`)
+const view = ref<View>(parseHash().view)
+
+watch([() => board.value.id, store.loadState, view], ([id, state, v]) => {
+  if (state !== 'ready') return
+  const hash = `#${encodeURIComponent(id)}${v === 'day' ? '/day' : ''}`
+  if (location.hash !== hash) history.replaceState(null, '', hash)
 })
 
 async function onHashChange() {
-  const id = idFromHash()
+  const { id, view: v } = parseHash()
+  switchView(v)
   if (id && id !== board.value.id && (await store.open(id))) onSwitched()
+}
+
+/* ---------- Canvas | Day ---------- */
+function switchView(v: View) {
+  if (view.value === v) return
+  view.value = v
+  editing.value = null
+  corner.value = null
+}
+
+// Today is loaded (and created, with carry-over) the first time it is needed.
+watch(view, (v) => v === 'day' && void dayStore.ensureLoaded(), { immediate: true })
+
+/** Another device may have changed today: refetch when the app comes back into view. */
+function onReturn() {
+  if (document.visibilityState === 'visible' && dayStore.loadState.value !== 'idle') void dayStore.refresh()
+}
+
+/** From the Day view to the todo's note on its board. */
+async function showTodo(ref: TodoRef) {
+  switchView('canvas')
+  if (ref.boardId !== board.value.id) {
+    if (!(await store.open(ref.boardId))) return
+    onSwitched()
+  }
+  await nextTick()
+  if (board.value.notes.some((n) => n.id === ref.noteId)) showNote(ref.noteId)
 }
 
 /** Another board is open: nothing marked or edited carries over. */
@@ -172,7 +212,11 @@ function showNote(id: NoteId) {
 
 /* ---------- keyboard ---------- */
 function onGlobalKey(e: KeyboardEvent) {
-  const panel = e.altKey ? CORNER_KEYS[e.code] : undefined
+  if (e.altKey && e.code === 'KeyD') {
+    e.preventDefault()
+    return switchView(view.value === 'day' ? 'canvas' : 'day')
+  }
+  const panel = e.altKey && view.value === 'canvas' ? CORNER_KEYS[e.code] : undefined
   if (panel) {
     e.preventDefault()
     return toggleCorner(panel)
@@ -187,6 +231,8 @@ function onGlobalKey(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey)
   window.addEventListener('hashchange', onHashChange)
+  window.addEventListener('focus', onReturn)
+  document.addEventListener('visibilitychange', onReturn)
   void store.load(idFromHash())
   // On touch screens focusing would pop up the keyboard over the board.
   if (hasFinePointer()) bar.value?.focus()
@@ -194,6 +240,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKey)
   window.removeEventListener('hashchange', onHashChange)
+  window.removeEventListener('focus', onReturn)
+  document.removeEventListener('visibilitychange', onReturn)
 })
 </script>
 
@@ -217,36 +265,41 @@ onBeforeUnmount(() => {
       @background-down="closeEditor"
     />
 
-    <BoardOverlay
-      :load="store.loadState.value"
-      :empty="board.notes.length === 0"
-      :error="store.loadError.value"
-    />
-    <BoardSwitcher @switched="onSwitched" />
-    <ToneLegend v-if="store.loadState.value === 'ready' && board.notes.length" :types="board.relationTypes" />
-    <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
-    <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
-    <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
+    <template v-if="view === 'canvas'">
+      <BoardOverlay
+        :load="store.loadState.value"
+        :empty="board.notes.length === 0"
+        :error="store.loadError.value"
+      />
+      <BoardSwitcher @switched="onSwitched" />
+      <ToneLegend v-if="store.loadState.value === 'ready' && board.notes.length" :types="board.relationTypes" />
+      <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
+      <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
+      <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
 
-    <NoteEditor
-      v-if="editing?.kind === 'note' && editorAnchor"
-      :key="`n:${editing.id}:${editing.armDelete}`"
-      :note-id="editing.id"
-      :anchor="editorAnchor"
-      :viewport="cam.viewport.value"
-      :arm-delete="editing.armDelete"
-      :below="(sizeOf(editing.id).height / 2) * cam.camera.value.s + 8"
-      @close="(deleted) => closeNoteEditor((editing as { id: NoteId }).id, deleted)"
-      @open-relation="openRelation"
-    />
-    <RelationEditor
-      v-if="editing?.kind === 'relation' && editorAnchor"
-      :key="`r:${editing.id}`"
-      :relation-id="editing.id"
-      :anchor="editorAnchor"
-      :viewport="cam.viewport.value"
-      @close="focusBar"
-    />
+      <NoteEditor
+        v-if="editing?.kind === 'note' && editorAnchor"
+        :key="`n:${editing.id}:${editing.armDelete}`"
+        :note-id="editing.id"
+        :anchor="editorAnchor"
+        :viewport="cam.viewport.value"
+        :arm-delete="editing.armDelete"
+        :below="(sizeOf(editing.id).height / 2) * cam.camera.value.s + 8"
+        @close="(deleted) => closeNoteEditor((editing as { id: NoteId }).id, deleted)"
+        @open-relation="openRelation"
+      />
+      <RelationEditor
+        v-if="editing?.kind === 'relation' && editorAnchor"
+        :key="`r:${editing.id}`"
+        :relation-id="editing.id"
+        :anchor="editorAnchor"
+        :viewport="cam.viewport.value"
+        @close="focusBar"
+      />
+    </template>
+
+    <DayView v-if="view === 'day'" @show="showTodo" />
+    <ViewSwitch :view="view" @switch="switchView" />
 
     <SaveToast v-if="store.saveState.value === 'failed'" :error="store.saveError.value" @retry="store.retrySave" />
 

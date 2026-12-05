@@ -85,3 +85,6 @@ export function lanes<T extends { id: string; block: Block }>(items: readonly T[
   close()
   return out
 }
+
+/** Half a grid step: grabbing a card here makes `dropStart` pick the slot under the pointer. */
+export const SNAP_HALF = SNAP_MINUTES / 2

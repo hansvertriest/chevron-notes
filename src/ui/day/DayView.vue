@@ -1,0 +1,225 @@
+<script setup lang="ts">
+import { computed, provide, ref, watch } from 'vue'
+import { formatDuration, type TodoRef } from '../../domain'
+import { useDayStore } from '../state/dayStore'
+import { useClock } from '../state/useClock'
+import { useMediaQuery } from '../viewport'
+import Backlog from './Backlog.vue'
+import { dayTitle } from './dates'
+import Timeline from './Timeline.vue'
+import { createPlanDrag, PLAN_DRAG, useDragCleanup, type DragPayload, type DropTarget } from './usePlanDrag'
+
+/**
+ * The Day view: the backlog on the left and today's timeline on the right.
+ * Under 900px wide the backlog is a drawer over the timeline.
+ */
+
+const emit = defineEmits<{ show: [ref: TodoRef] }>()
+
+const day = useDayStore()
+const now = useClock()
+const tablet = useMediaQuery('(max-width: 899px)')
+const drawerOpen = ref(false)
+
+function onDrop(p: DragPayload, t: NonNullable<DropTarget>) {
+  if (t.kind === 'backlog') {
+    if (p.kind === 'move') day.unplan(p.itemId)
+    return
+  }
+  if (p.kind === 'todo') day.planAt(p.ref, t.start)
+  else if (p.kind === 'move') day.move(p.itemId, t.start)
+  else day.resize(p.itemId, t.minutes)
+}
+
+const drag = createPlanDrag(onDrop)
+provide(PLAN_DRAG, drag)
+useDragCleanup(drag)
+
+/** The card under the finger or mouse while it isn't over the timeline. */
+const ghost = computed(() => {
+  const p = drag.state.payload
+  if (!p || p.kind === 'resize' || drag.state.target?.kind === 'timeline') return null
+  return { text: p.text, x: drag.state.x, y: drag.state.y }
+})
+
+const title = computed(() => (day.plan.value ? dayTitle(day.plan.value.date) : 'Today'))
+
+const summary = computed(() => {
+  const items = day.plan.value?.items ?? []
+  const planned = items.filter((i) => i.block)
+  const minutes = planned.reduce((n, i) => n + i.block!.minutes, 0)
+  const done = items.filter((i) => day.itemState(i) === 'done').length
+  const parts = [`${planned.length} planned`]
+  if (minutes) parts.push(formatDuration(minutes))
+  if (done) parts.push(`${done} done`)
+  return parts.join(' · ')
+})
+
+const toast = ref<string | null>(null)
+let toastTimer = 0
+watch(day.notice, (n) => {
+  if (!n) return
+  toast.value = n
+  day.notice.value = null
+  clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (toast.value = null), 4000)
+})
+</script>
+
+<template>
+  <section class="day" :class="{ dragging: !!drag.state.payload }">
+    <header class="top">
+      <button
+        v-if="tablet"
+        class="btn drawer-toggle"
+        type="button"
+        :class="{ on: drawerOpen }"
+        :aria-expanded="drawerOpen"
+        @click="drawerOpen = !drawerOpen"
+      >
+        ☰ Backlog
+      </button>
+      <div class="title">
+        <b>{{ title }}</b>
+        <span class="sum">{{ summary }}</span>
+      </div>
+      <span class="sp"></span>
+      <span v-if="day.saveState.value === 'failed'" class="bad">
+        Not saved
+        <button class="btn s" type="button" @click="day.retrySave">Retry</button>
+      </span>
+      <span v-else class="status">{{ day.saveState.value === 'saving' ? 'Saving…' : 'Saved' }}</span>
+    </header>
+
+    <div v-if="day.loadState.value === 'loading' || day.loadState.value === 'idle'" class="msg">Loading today…</div>
+    <div v-else-if="day.loadState.value !== 'ready'" class="msg bad">
+      {{ day.loadState.value === 'offline' ? 'The notes server isn’t running.' : 'Today couldn’t be read.' }}
+      <span class="hint">{{ day.loadError.value }}</span>
+      <button class="btn" type="button" @click="day.load">Try again</button>
+    </div>
+
+    <div v-else class="body" :class="{ tablet, open: drawerOpen }">
+      <Backlog v-show="!tablet || drawerOpen" class="side" @show="emit('show', $event)" />
+      <Timeline :now="now" :px-per-minute="1.5" @show="emit('show', $event)" />
+    </div>
+
+    <div v-if="ghost" class="ghost" :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }">{{ ghost.text }}</div>
+    <div v-if="toast" class="toast" role="status">{{ toast }}</div>
+  </section>
+</template>
+
+<style scoped>
+.day {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.day.dragging {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  /* Leaves the middle to the view switch. */
+  max-width: calc(50% - 80px);
+}
+.title b {
+  font-size: 14px;
+  white-space: nowrap;
+}
+.sum {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp {
+  flex: 1;
+}
+.status {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.bad {
+  color: var(--negative);
+  font-size: 11.5px;
+}
+.btn.s {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+.drawer-toggle.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.body.tablet .side {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  box-shadow: var(--shadow);
+}
+.msg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18vh;
+  color: var(--muted);
+}
+.msg .hint {
+  font-size: 11px;
+}
+.ghost {
+  position: fixed;
+  z-index: 20;
+  max-width: 220px;
+  padding: 5px 9px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translate(-30%, -50%) rotate(-2deg);
+  pointer-events: none;
+}
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 54px;
+  transform: translateX(-50%);
+  z-index: 9;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12px;
+}
+</style>

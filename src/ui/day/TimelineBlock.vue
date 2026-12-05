@@ -1,0 +1,190 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { formatDuration, formatSpan, type Block, type PlanItem } from '../../domain'
+import type { ItemState } from '../state/dayStore'
+
+/** A planned todo on the timeline, drawn like a todo note. Drag it to move, drag its bottom edge to resize. */
+
+const props = defineProps<{
+  item: PlanItem
+  block: Block
+  state: ItemState
+  boardName?: string
+  estimate?: number
+  dragging: boolean
+}>()
+const emit = defineEmits<{
+  grab: [e: PointerEvent, mode: 'move' | 'resize']
+  done: []
+  unplan: []
+  remove: []
+  show: []
+}>()
+
+const meta = computed(() => {
+  const parts = [formatSpan(props.block.start, props.block.minutes)]
+  if (props.boardName) parts.push(props.boardName)
+  if (props.estimate && props.estimate !== props.block.minutes) parts.push(`~${formatDuration(props.estimate)}`)
+  return parts.join(' · ')
+})
+</script>
+
+<template>
+  <div
+    class="blk"
+    :class="[state, { dragging }]"
+    :title="`${item.text} · ${meta}`"
+    @pointerdown="emit('grab', $event, 'move')"
+  >
+    <div class="head">
+      <span class="bt">{{ state === 'done' ? '✓ ' : '' }}{{ item.text }}</span>
+      <span class="acts" @pointerdown.stop>
+        <button v-if="state === 'open'" class="ic" type="button" title="Done" @click="emit('done')">✓</button>
+        <button v-if="state === 'deleted'" class="ic" type="button" title="Remove from today" @click="emit('remove')">✕</button>
+        <button v-else class="ic" type="button" title="Unplan (back to the backlog)" @click="emit('unplan')">↩</button>
+      </span>
+    </div>
+    <div class="bm">
+      <span v-if="state === 'deleted'" class="tag">note deleted</span>
+      <button v-else class="lnk" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
+    </div>
+    <div v-if="state !== 'deleted'" class="grip" title="Drag to resize" @pointerdown.stop="emit('grab', $event, 'resize')"></div>
+  </div>
+</template>
+
+<style scoped>
+.blk {
+  position: absolute;
+  box-sizing: border-box;
+  min-height: 18px;
+  padding: 2px 6px 0 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--todo);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font-size: 12px;
+  line-height: 1.3;
+  z-index: 1;
+}
+.blk:hover {
+  border-color: color-mix(in srgb, var(--todo) 60%, var(--line));
+  border-left-color: var(--todo);
+}
+.blk.dragging {
+  z-index: 3;
+  cursor: grabbing;
+  box-shadow: var(--shadow);
+  border-color: var(--accent);
+  border-left-color: var(--accent);
+}
+.blk.done {
+  border-left-color: var(--positive);
+  opacity: 0.6;
+}
+.blk.done .bt,
+.blk.deleted .bt {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.blk.deleted {
+  border-left-color: var(--negative);
+  border-style: dashed;
+}
+.head {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+}
+.bt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acts {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.blk:hover .acts,
+.blk:focus-within .acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .acts {
+    opacity: 1;
+  }
+}
+.ic {
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ic:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+.bm {
+  font: 10.5px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lnk {
+  all: unset;
+  cursor: pointer;
+}
+.lnk:hover {
+  color: var(--accent);
+}
+.tag {
+  color: var(--negative);
+}
+.grip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.grip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 18px;
+  height: 3px;
+  margin-left: -9px;
+  border-radius: 2px;
+  background: var(--line);
+  opacity: 0;
+}
+.blk:hover .grip::after {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .grip {
+    height: 14px;
+  }
+  .grip::after {
+    opacity: 1;
+  }
+}
+</style>
