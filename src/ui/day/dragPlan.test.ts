@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { addItem, createDay, moveBlock, planBlock, resizeBlock } from '../../domain'
+import { testContext } from '../../domain/testing'
 import { DEFAULT_RANGE, dropStart, lanes, minuteToY, resizeLength, snapMinute, timelineRange, yToMinute } from './dragPlan'
 
 const R = DEFAULT_RANGE
@@ -63,5 +65,19 @@ describe('dragPlan', () => {
       x: { lane: 0, lanes: 1 },
       y: { lane: 0, lanes: 1 },
     })
+  })
+
+  it('snaps a dragged or resized block to the grid, while a typed start stays as given', () => {
+    const ctx = testContext()
+    let plan = addItem(createDay('2026-12-05'), { boardId: 'b', noteId: 'n' }, 'Write', ctx)
+    const id = plan.items[0]!.id
+    plan = planBlock(plan, id, 11 * 60 + 10, 20)
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60 + 10, minutes: 20 })
+    // Dragged with its top near 11:22: it lands on 11:15 and keeps its length.
+    plan = moveBlock(plan, id, dropStart(11 * 60 + 22, 0, 20, R))
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60 + 15, minutes: 20 })
+    // Its bottom edge dragged to 11:50: the end snaps to 11:45.
+    plan = resizeBlock(plan, id, resizeLength(11 * 60 + 50, 11 * 60 + 15, R))
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60 + 15, minutes: 30 })
   })
 })

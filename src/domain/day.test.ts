@@ -89,11 +89,11 @@ describe('adding and planning', () => {
     expect(plan.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carry: true, priorMinutes: 0 })
   })
 
-  it('snaps block starts to the grid, keeps blocks inside the day and at least 15 minutes long', () => {
+  it('keeps a block inside the day, at least 15 minutes long', () => {
     const { ctx } = clock()
     let plan = dayWith(ctx, 'a')
     plan = planBlock(plan, 'item1', 10 * 60 + 37, 20)
-    expect(plan.items[0]!.block).toEqual({ start: 10 * 60 + 30, minutes: 20 })
+    expect(plan.items[0]!.block).toEqual({ start: 10 * 60 + 37, minutes: 20 })
     plan = moveBlock(plan, 'item1', 11 * 60)
     expect(plan.items[0]!.block).toEqual({ start: 11 * 60, minutes: 20 })
     plan = resizeBlock(plan, 'item1', 5)
@@ -107,6 +107,26 @@ describe('adding and planning', () => {
     expect(() => moveBlock(plan, 'item1', 600)).toThrow(/not planned/)
     expect(() => planBlock(plan, 'nope', 600, 30)).toThrow(/not on this day/)
     expect(removeItem(plan, 'item1').items).toEqual([])
+  })
+
+  it('keeps a typed start as given and gives a short estimate the minimum length', () => {
+    const { ctx } = clock()
+    const plan = planBlock(dayWith(ctx, 'a'), 'item1', 11 * 60 + 10, 5)
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60 + 10, minutes: 15 })
+  })
+
+  it('plans 11:00 with a 20-minute estimate as 11:00–11:20', () => {
+    const { ctx } = clock()
+    const plan = planBlock(dayWith(ctx, 'a'), 'item1', 11 * 60, 20)
+    expect(plan.items[0]!.block).toEqual({ start: 11 * 60, minutes: 20 })
+  })
+
+  it('never makes a block shorter than its estimate', () => {
+    const { ctx } = clock()
+    let plan = planBlock(dayWith(ctx, 'a'), 'item1', 9 * 60, 50)
+    expect(plan.items[0]!.block).toEqual({ start: 9 * 60, minutes: 50 })
+    plan = planBlock(plan, 'item1', 9 * 60, 20.2)
+    expect(plan.items[0]!.block!.minutes).toBe(21)
   })
 
   it('lists carried unplanned items first', () => {

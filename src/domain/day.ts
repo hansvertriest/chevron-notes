@@ -22,7 +22,7 @@ export const TODOS_BOARD_NAME = 'Todos'
 /** Where a day starts, in minutes after local midnight. */
 export const DAY_START_MINUTES = 0
 export const DAY_MINUTES = 24 * 60
-/** Blocks start and end on this grid. */
+/** Dragging and resizing in the timeline snap blocks to this grid. */
 export const SNAP_MINUTES = 15
 export const MIN_BLOCK_MINUTES = 15
 /** The length of a block for a todo without an estimate. */
@@ -214,17 +214,21 @@ function mapItem(plan: DayPlan, id: string, f: (item: PlanItem) => PlanItem): Da
   return { ...plan, items: plan.items.map((i) => (i.id === id ? f(i) : i)) }
 }
 
-const snap = (m: number) => Math.round(m / SNAP_MINUTES) * SNAP_MINUTES
 /**
- * Starts snap to the grid; lengths are whole minutes, so a `~20m` estimate
- * gives an 11:00–11:20 block. Dragging an end snaps it in the view.
+ * A block is never shorter than the time it was given: whole minutes, rounded
+ * up, at least 15 and at most the whole day. A `~20m` estimate gives a
+ * 20-minute block and a `~50m` one a 50-minute block.
  */
-const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINUTES, Math.round(m)))
+const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINUTES, Math.ceil(m)))
 
-/** A block on the grid, at least the minimum length and inside the day. */
+/**
+ * A block at least the minimum length and inside the day. The start is kept
+ * as given (a typed `@11:10` stays 11:10): snapping to the 15-minute grid
+ * belongs to dragging and resizing, which do it in `ui/day/dragPlan.ts`.
+ */
 function fitBlock(start: number, minutes: number): Block {
   const length = blockLength(minutes)
-  return { start: Math.min(Math.max(0, snap(start)), DAY_MINUTES - length), minutes: length }
+  return { start: Math.min(Math.max(0, start), DAY_MINUTES - length), minutes: length }
 }
 
 export function planBlock(plan: DayPlan, id: string, start: number, minutes: number): DayPlan {
