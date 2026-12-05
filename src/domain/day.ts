@@ -1,0 +1,347 @@
+import { DomainError, type Context } from './board'
+import type { BoardId, NoteId } from './types'
+
+/**
+ * The plan of one day: which todos it holds, when they are planned, the time
+ * tracked on them and when they were finished. A todo is always a note with
+ * the `todo` label on some board; the day only points to it.
+ *
+ * Every command is pure, like those in `board.ts`: it takes a plan and returns
+ * a new one. Times of day are minutes after the start of the day, local time.
+ */
+
+/** `YYYY-MM-DD`, in the device's local time. */
+export type LocalDate = string
+
+export const DAY_SCHEMA_VERSION = 1
+
+/** The board that holds todos typed without a board of their own. */
+export const TODOS_BOARD_ID: BoardId = 'todos'
+export const TODOS_BOARD_NAME = 'Todos'
+
+/** Where a day starts, in minutes after local midnight. */
+export const DAY_START_MINUTES = 0
+export const DAY_MINUTES = 24 * 60
+/** Blocks start and end on this grid. */
+export const SNAP_MINUTES = 15
+export const MIN_BLOCK_MINUTES = 15
+/** The length of a block for a todo without an estimate. */
+export const DEFAULT_BLOCK_MINUTES = 30
+
+export interface TodoRef {
+  boardId: BoardId
+  noteId: NoteId
+}
+
+/** Tracked time; `end` is null while the timer runs. Both ISO timestamps. */
+export interface Session {
+  start: string
+  end: string | null
+}
+
+/** A planned slot: `start` minutes into the day, lasting `minutes`. */
+export interface Block {
+  start: number
+  minutes: number
+}
+
+export interface PlanItem {
+  id: string
+  ref: TodoRef
+  /** The note's text when it was last seen, shown when the note is gone. */
+  text: string
+  /** Null while it is on today's list but not planned. */
+  block: Block | null
+  sessions: Session[]
+  doneAt: string | null
+  /** The first day it was on, when it was carried from an earlier day. */
+  carriedFrom: LocalDate | null
+  /** Time tracked on it on earlier days. */
+  priorMinutes: number
+  /** Whether it moves to the next day when it isn't done. */
+  carry: boolean
+}
+
+export interface DayPlan {
+  schemaVersion: typeof DAY_SCHEMA_VERSION
+  date: LocalDate
+  /** Unused in the PoC, as on boards. */
+  ownerId: null
+  items: PlanItem[]
+  wrappedAt: string | null
+}
+
+/* ---------- dates ---------- */
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** True for a real calendar date written as `YYYY-MM-DD`. */
+export function isLocalDate(s: string): boolean {
+  const m = DATE.exec(s)
+  if (!m) return false
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3])
+}
+
+/** The day an instant falls on, taking `DAY_START_MINUTES` into account. */
+export function localDate(at: Date): LocalDate {
+  const d = new Date(at.getTime() - DAY_START_MINUTES * 60_000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** Minutes since the start of the day `at` falls on. */
+export function minuteOfDay(at: Date): number {
+  const m = at.getHours() * 60 + at.getMinutes() + at.getSeconds() / 60 - DAY_START_MINUTES
+  return m < 0 ? m + DAY_MINUTES : m
+}
+
+/** The first instant of a day. */
+export function startOfDay(date: LocalDate): Date {
+  const m = DATE.exec(date)
+  if (!m) throw new DomainError(`Not a date: ${date}`)
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, DAY_START_MINUTES)
+}
+
+/** The last instant of a day (23:59:59.999 with the default day start). */
+export function endOfDay(date: LocalDate): Date {
+  const next = startOfDay(date)
+  next.setDate(next.getDate() + 1)
+  return new Date(next.getTime() - 1)
+}
+
+/* ---------- queries ---------- */
+
+export const sameRef = (a: TodoRef, b: TodoRef) => a.boardId === b.boardId && a.noteId === b.noteId
+
+export function itemById(plan: DayPlan, id: string): PlanItem | undefined {
+  return plan.items.find((i) => i.id === id)
+}
+
+export function itemByRef(plan: DayPlan, ref: TodoRef): PlanItem | undefined {
+  return plan.items.find((i) => sameRef(i.ref, ref))
+}
+
+/** The item whose timer runs, if any. There is at most one. */
+export function runningItem(plan: DayPlan): PlanItem | undefined {
+  return plan.items.find((i) => i.sessions.some((s) => s.end === null))
+}
+
+/** Whole minutes tracked on the item today; a running session counts up to `now`. */
+export function actualMinutes(item: PlanItem, now: string): number {
+  const nowMs = Date.parse(now)
+  const ms = item.sessions.reduce((sum, s) => sum + Math.max(0, (s.end ? Date.parse(s.end) : nowMs) - Date.parse(s.start)), 0)
+  return Math.round(ms / 60_000)
+}
+
+/** Today's items without a block: carried ones first, then in the order they were added. */
+export function unplannedItems(plan: DayPlan): PlanItem[] {
+  const open = plan.items.filter((i) => !i.block)
+  return [...open.filter((i) => i.carriedFrom), ...open.filter((i) => !i.carriedFrom)]
+}
+
+/**
+ * What to work on next: the open, not running item with the earliest block
+ * that hasn't ended at `nowMinute`, or else the first unplanned one.
+ * `available` can skip items, such as those whose note is gone.
+ */
+export function nextItem(
+  plan: DayPlan,
+  nowMinute: number,
+  available: (item: PlanItem) => boolean = () => true,
+): PlanItem | undefined {
+  const running = runningItem(plan)
+  const candidates = plan.items.filter((i) => !i.doneAt && i !== running && available(i))
+  const planned = candidates
+    .filter((i) => i.block && i.block.start + i.block.minutes > nowMinute)
+    .sort((a, b) => a.block!.start - b.block!.start)
+  return planned[0] ?? unplannedItems(plan).find((i) => candidates.includes(i))
+}
+
+/**
+ * The earliest start on the grid, from `fromMinute` on, where a block of
+ * `minutes` fits without overlapping the block of an open item. Null when the
+ * rest of the day has no such gap.
+ */
+export function nextFreeSlot(plan: DayPlan, minutes: number, fromMinute: number): number | null {
+  const length = blockLength(minutes)
+  const busy = plan.items.filter((i) => i.block && !i.doneAt).map((i) => i.block!)
+  for (let start = Math.max(0, Math.ceil(fromMinute / SNAP_MINUTES) * SNAP_MINUTES); start + length <= DAY_MINUTES; start += SNAP_MINUTES) {
+    const clash = busy.find((b) => start < b.start + b.minutes && b.start < start + length)
+    if (!clash) return start
+    // Jump past the clash, back onto the grid.
+    start = Math.ceil((clash.start + clash.minutes) / SNAP_MINUTES) * SNAP_MINUTES - SNAP_MINUTES
+  }
+  return null
+}
+
+/* ---------- commands ---------- */
+
+export function createDay(date: LocalDate): DayPlan {
+  if (!isLocalDate(date)) throw new DomainError(`Not a date: ${date}`)
+  return { schemaVersion: DAY_SCHEMA_VERSION, date, ownerId: null, items: [], wrappedAt: null }
+}
+
+function newItem(ref: TodoRef, text: string, ctx: Context): PlanItem {
+  return {
+    id: ctx.newId(),
+    ref: { boardId: ref.boardId, noteId: ref.noteId },
+    text,
+    block: null,
+    sessions: [],
+    doneAt: null,
+    carriedFrom: null,
+    priorMinutes: 0,
+    carry: true,
+  }
+}
+
+/** Puts a todo on the day, unplanned. A day holds each todo once, so adding it again changes nothing. */
+export function addItem(plan: DayPlan, ref: TodoRef, text: string, ctx: Context): DayPlan {
+  if (itemByRef(plan, ref)) return plan
+  return { ...plan, items: [...plan.items, newItem(ref, text, ctx)] }
+}
+
+/** Keeps the text snapshot in step with the note. */
+export function refreshText(plan: DayPlan, ref: TodoRef, text: string): DayPlan {
+  const item = itemByRef(plan, ref)
+  if (!item || item.text === text) return plan
+  return mapItem(plan, item.id, (i) => ({ ...i, text }))
+}
+
+function mapItem(plan: DayPlan, id: string, f: (item: PlanItem) => PlanItem): DayPlan {
+  if (!itemById(plan, id)) throw new DomainError('That todo is not on this day.')
+  return { ...plan, items: plan.items.map((i) => (i.id === id ? f(i) : i)) }
+}
+
+const snap = (m: number) => Math.round(m / SNAP_MINUTES) * SNAP_MINUTES
+const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINUTES, snap(m)))
+
+/** A block on the grid, at least the minimum length and inside the day. */
+function fitBlock(start: number, minutes: number): Block {
+  const length = blockLength(minutes)
+  return { start: Math.min(Math.max(0, snap(start)), DAY_MINUTES - length), minutes: length }
+}
+
+export function planBlock(plan: DayPlan, id: string, start: number, minutes: number): DayPlan {
+  return mapItem(plan, id, (i) => ({ ...i, block: fitBlock(start, minutes) }))
+}
+
+/** Moves a planned block, keeping its length. */
+export function moveBlock(plan: DayPlan, id: string, start: number): DayPlan {
+  return mapItem(plan, id, (i) => {
+    if (!i.block) throw new DomainError('That todo is not planned yet.')
+    return { ...i, block: fitBlock(start, i.block.minutes) }
+  })
+}
+
+/** Changes a planned block's length, keeping its start where it fits. */
+export function resizeBlock(plan: DayPlan, id: string, minutes: number): DayPlan {
+  return mapItem(plan, id, (i) => {
+    if (!i.block) throw new DomainError('That todo is not planned yet.')
+    return { ...i, block: fitBlock(i.block.start, minutes) }
+  })
+}
+
+/** Takes the block away; the todo stays on the day, unplanned. */
+export function unplan(plan: DayPlan, id: string): DayPlan {
+  return mapItem(plan, id, (i) => ({ ...i, block: null }))
+}
+
+export function removeItem(plan: DayPlan, id: string): DayPlan {
+  return { ...plan, items: plan.items.filter((i) => i.id !== id) }
+}
+
+/** Closes the running session, if any, at `at`. */
+function closeRunning(plan: DayPlan, at: string): DayPlan {
+  const running = runningItem(plan)
+  if (!running) return plan
+  return mapItem(plan, running.id, (i) => ({
+    ...i,
+    sessions: i.sessions.map((s) => (s.end === null ? { ...s, end: at } : s)),
+  }))
+}
+
+/** Starts the timer on an item, stopping whatever ran before at the same instant. */
+export function startItem(plan: DayPlan, id: string, ctx: Context): DayPlan {
+  const item = itemById(plan, id)
+  if (!item) throw new DomainError('That todo is not on this day.')
+  if (item.doneAt) throw new DomainError('That todo is already done.')
+  if (runningItem(plan) === item) return plan
+  const now = ctx.now()
+  return mapItem(closeRunning(plan, now), id, (i) => ({ ...i, sessions: [...i.sessions, { start: now, end: null }] }))
+}
+
+export function stopRunning(plan: DayPlan, ctx: Context): DayPlan {
+  return closeRunning(plan, ctx.now())
+}
+
+/** Marks an item done, stopping its timer if it runs. */
+export function finishItem(plan: DayPlan, id: string, ctx: Context): DayPlan {
+  const item = itemById(plan, id)
+  if (!item) throw new DomainError('That todo is not on this day.')
+  if (item.doneAt) return plan
+  const now = ctx.now()
+  const stopped = runningItem(plan) === item ? closeRunning(plan, now) : plan
+  return mapItem(stopped, id, (i) => ({ ...i, doneAt: now }))
+}
+
+export function reopenItem(plan: DayPlan, id: string): DayPlan {
+  return mapItem(plan, id, (i) => ({ ...i, doneAt: null }))
+}
+
+/* ---------- across days ---------- */
+
+/**
+ * Closes a session still running at the end of the plan's day, at its last
+ * instant. Used when a day is left behind with the timer on.
+ */
+export function closeAtEndOfDay(plan: DayPlan): DayPlan {
+  return closeRunning(plan, endOfDay(plan.date).toISOString())
+}
+
+/**
+ * Starts a new day from the most recent earlier one. An item moves along when
+ * it isn't done, its `carry` is on and `stillOpen` says its note still exists
+ * with the TODO label. It arrives unplanned, keeps the day it was first
+ * carried from, and adds that day's tracked time to `priorMinutes`.
+ *
+ * This is the one place where a day gets its items when it is created, and so
+ * the hook for recurring todos later.
+ */
+export function carryOver(
+  prev: DayPlan,
+  date: LocalDate,
+  stillOpen: (ref: TodoRef) => boolean,
+  ctx: Context,
+): DayPlan {
+  if (!(date > prev.date)) throw new DomainError('A day can only carry over to a later day.')
+  const end = endOfDay(prev.date).toISOString()
+  const items = prev.items
+    .filter((i) => !i.doneAt && i.carry && stillOpen(i.ref))
+    .map((i): PlanItem => ({
+      ...newItem(i.ref, i.text, ctx),
+      carriedFrom: i.carriedFrom ?? prev.date,
+      priorMinutes: i.priorMinutes + actualMinutes(i, end),
+    }))
+  return { ...createDay(date), items }
+}
+
+/**
+ * The timer ran past midnight with the app open: the session is closed at the
+ * end of `prev`, and a new one starts at the start of `next` on the same todo
+ * when `next` has it (as carried). When it doesn't, the timer just stops.
+ */
+export function splitAtMidnight(prev: DayPlan, next: DayPlan): { prev: DayPlan; next: DayPlan } {
+  const running = runningItem(prev)
+  if (!running) return { prev, next }
+  const closed = closeAtEndOfDay(prev)
+  const carried = itemByRef(next, running.ref)
+  if (!carried || carried.doneAt) return { prev: closed, next }
+  const start = startOfDay(next.date).toISOString()
+  const stopped = closeRunning(next, start)
+  return {
+    prev: closed,
+    next: mapItem(stopped, carried.id, (i) => ({ ...i, sessions: [...i.sessions, { start, end: null }] })),
+  }
+}

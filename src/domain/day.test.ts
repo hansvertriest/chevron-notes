@@ -1,0 +1,274 @@
+import { describe, expect, it } from 'vitest'
+import type { Context } from './board'
+import {
+  actualMinutes,
+  addItem,
+  carryOver,
+  closeAtEndOfDay,
+  createDay,
+  endOfDay,
+  finishItem,
+  isLocalDate,
+  itemByRef,
+  localDate,
+  minuteOfDay,
+  moveBlock,
+  nextFreeSlot,
+  nextItem,
+  planBlock,
+  refreshText,
+  removeItem,
+  reopenItem,
+  resizeBlock,
+  runningItem,
+  splitAtMidnight,
+  startItem,
+  startOfDay,
+  stopRunning,
+  unplan,
+  unplannedItems,
+  type DayPlan,
+  type TodoRef,
+} from './day'
+import { formatClock, formatDuration, formatElapsed, formatSpan } from './duration'
+
+/** An ISO instant at a local time of day, so the tests pass in any time zone. */
+const at = (date: string, time: string) => {
+  const [y, m, d] = date.split('-').map(Number)
+  const [h, mi] = time.split(':').map(Number)
+  return new Date(y!, m! - 1, d!, h!, mi!).toISOString()
+}
+
+/** A context whose clock the test moves. */
+function clock(date = '2026-12-05', time = '09:00') {
+  let n = 0
+  let now = at(date, time)
+  const ctx: Context = { newId: () => `item${++n}`, now: () => now }
+  return { ctx, set: (t: string, d = date) => (now = at(d, t)) }
+}
+
+const ref = (noteId: string, boardId = 'b1'): TodoRef => ({ boardId, noteId })
+
+/** A day with items for notes `a`, `b`, `c`, … with ids `item1`, `item2`, … */
+function dayWith(ctx: Context, ...notes: string[]): DayPlan {
+  return notes.reduce((p, n) => addItem(p, ref(n), n.toUpperCase(), ctx), createDay('2026-12-05'))
+}
+
+describe('dates', () => {
+  it('knows real dates from look-alikes', () => {
+    expect(isLocalDate('2026-12-05')).toBe(true)
+    expect(isLocalDate('2028-02-29')).toBe(true)
+    for (const bad of ['2026-02-30', '2026-13-01', '2026-1-5', '20261205', '../x', ''])
+      expect(isLocalDate(bad)).toBe(false)
+  })
+
+  it('works in local time', () => {
+    const d = new Date(2026, 11, 5, 23, 30)
+    expect(localDate(d)).toBe('2026-12-05')
+    expect(minuteOfDay(d)).toBe(23 * 60 + 30)
+    expect(startOfDay('2026-12-05').getTime()).toBe(new Date(2026, 11, 5).getTime())
+    expect(endOfDay('2026-12-31').getTime()).toBe(new Date(2027, 0, 1).getTime() - 1)
+  })
+
+  it('refuses to create a day for a date that does not exist', () => {
+    expect(() => createDay('2026-02-30')).toThrow()
+  })
+})
+
+describe('adding and planning', () => {
+  it('holds each todo once and refreshes its text', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a')
+    plan = addItem(plan, ref('a'), 'again', ctx)
+    expect(plan.items).toHaveLength(1)
+    // The same note id on another board is another todo.
+    plan = addItem(plan, ref('a', 'b2'), 'other', ctx)
+    expect(plan.items).toHaveLength(2)
+    plan = refreshText(plan, ref('a'), 'Renamed')
+    expect(itemByRef(plan, ref('a'))!.text).toBe('Renamed')
+    expect(plan.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carry: true, priorMinutes: 0 })
+  })
+
+  it('snaps blocks to the grid, keeps them inside the day and at least 15 minutes long', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a')
+    plan = planBlock(plan, 'item1', 10 * 60 + 37, 20)
+    expect(plan.items[0]!.block).toEqual({ start: 10 * 60 + 30, minutes: 15 })
+    plan = resizeBlock(plan, 'item1', 5)
+    expect(plan.items[0]!.block!.minutes).toBe(15)
+    plan = moveBlock(plan, 'item1', 23 * 60 + 55)
+    expect(plan.items[0]!.block).toEqual({ start: 23 * 60 + 45, minutes: 15 })
+    plan = resizeBlock(plan, 'item1', 60)
+    expect(plan.items[0]!.block).toEqual({ start: 23 * 60, minutes: 60 })
+    plan = unplan(plan, 'item1')
+    expect(plan.items[0]!.block).toBeNull()
+    expect(() => moveBlock(plan, 'item1', 600)).toThrow(/not planned/)
+    expect(() => planBlock(plan, 'nope', 600, 30)).toThrow(/not on this day/)
+    expect(removeItem(plan, 'item1').items).toEqual([])
+  })
+
+  it('lists carried unplanned items first', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a', 'b', 'c')
+    plan = { ...plan, items: plan.items.map((i) => (i.id === 'item3' ? { ...i, carriedFrom: '2026-12-04' } : i)) }
+    plan = planBlock(plan, 'item1', 600, 30)
+    expect(unplannedItems(plan).map((i) => i.id)).toEqual(['item3', 'item2'])
+  })
+})
+
+describe('the timer', () => {
+  it('runs on one item at most, and switching closes the previous session at the same instant', () => {
+    const { ctx, set } = clock()
+    let plan = dayWith(ctx, 'a', 'b')
+    plan = startItem(plan, 'item1', ctx)
+    expect(runningItem(plan)!.id).toBe('item1')
+    expect(startItem(plan, 'item1', ctx)).toBe(plan)
+    set('09:20')
+    plan = startItem(plan, 'item2', ctx)
+    expect(runningItem(plan)!.id).toBe('item2')
+    expect(plan.items[0]!.sessions).toEqual([{ start: at('2026-12-05', '09:00'), end: at('2026-12-05', '09:20') }])
+    expect(plan.items[1]!.sessions).toEqual([{ start: at('2026-12-05', '09:20'), end: null }])
+    set('09:30')
+    plan = stopRunning(plan, ctx)
+    expect(runningItem(plan)).toBeUndefined()
+    expect(stopRunning(plan, ctx)).toBe(plan)
+  })
+
+  it('sums sessions, counting a running one up to now', () => {
+    const { ctx, set } = clock()
+    let plan = dayWith(ctx, 'a')
+    plan = startItem(plan, 'item1', ctx)
+    set('09:10')
+    plan = stopRunning(plan, ctx)
+    set('10:00')
+    plan = startItem(plan, 'item1', ctx)
+    expect(actualMinutes(plan.items[0]!, at('2026-12-05', '10:05'))).toBe(15)
+  })
+
+  it('finishes an item, stopping its own timer but no other', () => {
+    const { ctx, set } = clock()
+    let plan = dayWith(ctx, 'a', 'b')
+    plan = startItem(plan, 'item1', ctx)
+    set('09:25')
+    plan = finishItem(plan, 'item1', ctx)
+    expect(plan.items[0]!.doneAt).toBe(at('2026-12-05', '09:25'))
+    expect(runningItem(plan)).toBeUndefined()
+    expect(() => startItem(plan, 'item1', ctx)).toThrow(/already done/)
+
+    plan = startItem(plan, 'item2', ctx)
+    plan = reopenItem(plan, 'item1')
+    plan = finishItem(plan, 'item1', ctx)
+    expect(runningItem(plan)!.id).toBe('item2')
+    plan = reopenItem(plan, 'item1')
+    expect(plan.items[0]!.doneAt).toBeNull()
+  })
+})
+
+describe('nextItem', () => {
+  it('picks the earliest block that has not ended, then the first unplanned item', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a', 'b', 'c', 'd')
+    plan = planBlock(plan, 'item1', 9 * 60, 30) // 09:00–09:30
+    plan = planBlock(plan, 'item2', 14 * 60, 30)
+    plan = planBlock(plan, 'item3', 11 * 60, 30)
+    expect(nextItem(plan, 9 * 60 + 10)!.id).toBe('item1')
+    expect(nextItem(plan, 10 * 60)!.id).toBe('item3')
+    plan = startItem(plan, 'item3', ctx)
+    expect(nextItem(plan, 10 * 60)!.id).toBe('item2')
+    plan = finishItem(plan, 'item2', ctx)
+    expect(nextItem(plan, 10 * 60)!.id).toBe('item4')
+    expect(nextItem(plan, 10 * 60, (i) => i.id !== 'item4')).toBeUndefined()
+  })
+})
+
+describe('nextFreeSlot', () => {
+  it('finds the first gap on the grid that fits, skipping done items', () => {
+    const { ctx } = clock()
+    let plan = dayWith(ctx, 'a', 'b', 'c')
+    plan = planBlock(plan, 'item1', 9 * 60, 60) // 09:00–10:00
+    plan = planBlock(plan, 'item2', 10 * 60 + 15, 30) // 10:15–10:45
+    expect(nextFreeSlot(plan, 15, 9 * 60 + 5)).toBe(10 * 60)
+    expect(nextFreeSlot(plan, 30, 9 * 60 + 5)).toBe(10 * 60 + 45)
+    expect(nextFreeSlot(plan, 30, 8 * 60 + 10)).toBe(8 * 60 + 15)
+    plan = finishItem(plan, 'item1', ctx)
+    expect(nextFreeSlot(plan, 30, 9 * 60)).toBe(9 * 60)
+    expect(nextFreeSlot(plan, 60, 23 * 60 + 10)).toBeNull()
+  })
+})
+
+describe('carryOver', () => {
+  it('carries what is open, unplanned, adding the tracked time', () => {
+    const { ctx, set } = clock('2026-12-03')
+    let prev: DayPlan = { ...createDay('2026-12-03'), items: [] }
+    for (const n of ['a', 'b', 'c', 'd', 'e']) prev = addItem(prev, ref(n), n, ctx)
+    prev = planBlock(prev, 'item1', 600, 30)
+    prev = startItem(prev, 'item1', ctx)
+    set('09:40', '2026-12-03')
+    prev = stopRunning(prev, ctx)
+    prev = finishItem(prev, 'item2', ctx) // done
+    prev = { ...prev, items: prev.items.map((i) => (i.id === 'item3' ? { ...i, carry: false } : i)) } // unticked
+    prev = { ...prev, items: prev.items.map((i) => (i.id === 'item5' ? { ...i, carriedFrom: '2026-11-30', priorMinutes: 25 } : i)) }
+
+    const deleted = ref('d') // its note is gone, or lost its TODO label
+    const next = carryOver(prev, '2026-12-05', (r) => r.noteId !== deleted.noteId, ctx)
+
+    expect(next.date).toBe('2026-12-05')
+    expect(next.wrappedAt).toBeNull()
+    expect(next.items.map((i) => i.ref.noteId)).toEqual(['a', 'e'])
+    expect(next.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carriedFrom: '2026-12-03', priorMinutes: 40, carry: true })
+    expect(next.items[1]).toMatchObject({ carriedFrom: '2026-11-30', priorMinutes: 25 })
+    expect(new Set(next.items.map((i) => i.id)).size).toBe(2)
+    expect(() => carryOver(prev, '2026-12-03', () => true, ctx)).toThrow()
+  })
+
+  it('counts a session left running up to the end of that day', () => {
+    const { ctx } = clock('2026-12-04', '23:00')
+    let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
+    prev = startItem(prev, 'item1', ctx)
+    expect(carryOver(prev, '2026-12-05', () => true, ctx).items[0]!.priorMinutes).toBe(60)
+  })
+})
+
+describe('midnight', () => {
+  it('closes a session left running at the end of its day', () => {
+    const { ctx } = clock('2026-12-04', '22:30')
+    let plan = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
+    plan = startItem(plan, 'item1', ctx)
+    plan = closeAtEndOfDay(plan)
+    expect(plan.items[0]!.sessions[0]!.end).toBe(endOfDay('2026-12-04').toISOString())
+    expect(closeAtEndOfDay(plan)).toBe(plan)
+  })
+
+  it('splits a running session over two days and keeps the timer going', () => {
+    const { ctx } = clock('2026-12-04', '23:30')
+    let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
+    prev = startItem(prev, 'item1', ctx)
+    const carried = carryOver(prev, '2026-12-05', () => true, ctx)
+    const split = splitAtMidnight(prev, carried)
+    expect(runningItem(split.prev)).toBeUndefined()
+    expect(split.prev.items[0]!.sessions[0]!.end).toBe(endOfDay('2026-12-04').toISOString())
+    const running = runningItem(split.next)!
+    expect(running.ref).toEqual(ref('a'))
+    expect(running.sessions).toEqual([{ start: startOfDay('2026-12-05').toISOString(), end: null }])
+  })
+
+  it('just stops the timer when the next day does not have the todo', () => {
+    const { ctx } = clock('2026-12-04', '23:30')
+    let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
+    prev = startItem(prev, 'item1', ctx)
+    const split = splitAtMidnight(prev, createDay('2026-12-05'))
+    expect(runningItem(split.prev)).toBeUndefined()
+    expect(split.next.items).toEqual([])
+  })
+})
+
+describe('formatting', () => {
+  it('writes durations, clock times and timers', () => {
+    expect([0, 5, 60, 90, 125].map(formatDuration)).toEqual(['0m', '5m', '1h', '1h30m', '2h05m'])
+    expect(formatClock(7 * 60)).toBe('07:00')
+    expect(formatClock(24 * 60)).toBe('24:00')
+    expect(formatSpan(11 * 60, 20)).toBe('11:00–11:20')
+    expect(formatElapsed(245_000)).toBe('4:05')
+    expect(formatElapsed(3_725_000)).toBe('1:02:05')
+  })
+})
