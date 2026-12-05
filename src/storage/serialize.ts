@@ -1,5 +1,6 @@
-import { SCHEMA_VERSION, type Board } from '../domain'
+import { DAY_SCHEMA_VERSION, isLocalDate, SCHEMA_VERSION, type Board, type DayPlan, type LocalDate } from '../domain'
 import { RepositoryError, type BoardSummary } from './BoardRepository'
+import type { TodoIndexEntry } from './DayRepository'
 
 /**
  * Turns stored JSON into a Board, checking its shape. Older schema versions
@@ -59,6 +60,70 @@ export function parseSummaries(data: unknown): BoardSummary[] {
   if (!ok) throw new RepositoryError('The board list is malformed.')
   return data as BoardSummary[]
 }
+
+/** A stored day plan, checked. Version 1 is the only one so far. */
+export function parseDay(stored: unknown): DayPlan {
+  if (!isObject(stored)) throw new RepositoryError('The stored day is not an object.')
+  if (stored.schemaVersion !== DAY_SCHEMA_VERSION)
+    throw new RepositoryError(`Unsupported day schema version: ${String(stored.schemaVersion)}.`)
+  const ok =
+    typeof stored.date === 'string' &&
+    isLocalDate(stored.date) &&
+    stored.ownerId === null &&
+    isNullable(stored.wrappedAt, isString) &&
+    Array.isArray(stored.items) &&
+    stored.items.every(isPlanItem)
+  if (!ok) throw new RepositoryError('The stored day is malformed.')
+  return stored as unknown as DayPlan
+}
+
+function isPlanItem(i: unknown): boolean {
+  return (
+    isObject(i) &&
+    isString(i.id) &&
+    isObject(i.ref) &&
+    isString(i.ref.boardId) &&
+    isString(i.ref.noteId) &&
+    isString(i.text) &&
+    isNullable(i.block, (b) => isObject(b) && isFiniteNumber(b.start) && isFiniteNumber(b.minutes) && b.minutes > 0) &&
+    Array.isArray(i.sessions) &&
+    i.sessions.every((s) => isObject(s) && isString(s.start) && isNullable(s.end, isString)) &&
+    isNullable(i.doneAt, isString) &&
+    isNullable(i.carriedFrom, (d) => isString(d) && isLocalDate(d)) &&
+    isFiniteNumber(i.priorMinutes) &&
+    i.priorMinutes >= 0 &&
+    typeof i.carry === 'boolean'
+  )
+}
+
+/** The list of stored dates from the API, checked. */
+export function parseDayList(data: unknown): LocalDate[] {
+  if (!Array.isArray(data) || !data.every((d) => isString(d) && isLocalDate(d)))
+    throw new RepositoryError('The list of days is malformed.')
+  return data as LocalDate[]
+}
+
+/** The todo index from the API, checked. */
+export function parseTodoIndex(data: unknown): TodoIndexEntry[] {
+  const ok =
+    Array.isArray(data) &&
+    data.every(
+      (t) =>
+        isObject(t) &&
+        isString(t.boardId) &&
+        isString(t.boardName) &&
+        isString(t.noteId) &&
+        isString(t.text) &&
+        isString(t.createdAt) &&
+        (t.estimate === undefined || isMinutes(t.estimate)),
+    )
+  if (!ok) throw new RepositoryError('The todo index is malformed.')
+  return data as TodoIndexEntry[]
+}
+
+const isString = (v: unknown): v is string => typeof v === 'string'
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isNullable = (v: unknown, check: (v: unknown) => boolean) => v === null || check(v)
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)

@@ -1,3 +1,5 @@
 export * from './BoardRepository'
 export * from './HttpBoardRepository'
+export * from './DayRepository'
+export * from './HttpDayRepository'
 export * from './serialize'

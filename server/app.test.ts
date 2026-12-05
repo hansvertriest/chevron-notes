@@ -3,9 +3,9 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyChain, createBoard, createDay } from '../src/domain'
+import { addItem, applyChain, createBoard, createDay, startItem } from '../src/domain'
 import { testContext } from '../src/domain/testing'
-import { BoardNotFoundError, HttpBoardRepository } from '../src/storage'
+import { BoardNotFoundError, HttpBoardRepository, HttpDayRepository } from '../src/storage'
 import { createApi } from './app.ts'
 import { BOARD_ID, DAY_ID, JsonFolder } from './jsonFolder.ts'
 
@@ -89,6 +89,20 @@ describe('days API', () => {
     expect(await (await fetch(`${base}/days/2026-12-05`)).json()).toEqual(day)
     expect(await (await fetch(`${base}/days`)).json()).toEqual(['2026-12-05', '2026-12-03', '2026-11-30'])
     expect(await readFile(join(days.dir, '2026-12-05.json'), 'utf8')).toContain('"wrappedAt"')
+  })
+
+  it('round-trips a day and the todo index through the repository', async () => {
+    const ctx = testContext()
+    const repo = new HttpDayRepository(base)
+    expect(await repo.loadDay('2026-12-05')).toBeNull()
+    const { board } = applyChain(createBoard(ctx), { nodes: [{ kind: 'new', text: 'ship', labels: ['todo'] }], links: [] }, ctx)
+    await new HttpBoardRepository(base).save(board)
+    const [todo] = await repo.todos()
+    let plan = addItem(createDay('2026-12-05'), { boardId: todo!.boardId, noteId: todo!.noteId }, todo!.text, ctx)
+    plan = startItem(plan, plan.items[0]!.id, ctx)
+    await repo.saveDay(plan)
+    expect(await repo.loadDay('2026-12-05')).toEqual(plan)
+    expect(await repo.listDays()).toEqual(['2026-12-05'])
   })
 
   it('refuses bad dates, mismatched dates and bodies that are not a day', async () => {

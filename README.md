@@ -33,9 +33,32 @@ To open it on another device on the same network (a tablet, say), run
 the API stays on 127.0.0.1 behind Vite's proxy.
 
 Or run them separately with `npm run api` and `npm run dev`. Each board is
-stored as `data/boards/<id>.json`; set `CHEVRON_DATA_DIR` or `CHEVRON_API_PORT`
+stored as `data/boards/<id>.json` and each day plan as
+`data/days/<YYYY-MM-DD>.json`; set `CHEVRON_DATA_DIR` or `CHEVRON_API_PORT`
 to change that. A `data/board.json` from before multiple boards is moved into
 `data/boards/` when the API starts.
+
+## Local API
+
+`server/app.ts` stores what the app sends and checks little beyond the shape:
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/boards` | `[{ id, name, updatedAt }]`, most recent first |
+| `GET /api/boards/:id` | the board, or 404 |
+| `PUT /api/boards/:id` | 204; the body's `id` must match |
+| `DELETE /api/boards/:id` | 204, or 404 |
+| `GET /api/todos` | `[{ boardId, boardName, noteId, text, estimate?, createdAt }]`: every note with the TODO label, on any board |
+| `GET /api/days` | `['2026-12-05', …]`, newest first |
+| `GET /api/days/:date` | the day plan, or 404 |
+| `PUT /api/days/:date` | 204; 400 when the date isn't `YYYY-MM-DD` or the body's `date` doesn't match |
+
+```sh
+curl -X PUT localhost:5174/api/days/2026-12-05 \
+  -d '{"schemaVersion":1,"date":"2026-12-05","ownerId":null,"items":[],"wrappedAt":null}'
+curl localhost:5174/api/days/2026-12-05
+curl localhost:5174/api/todos
+```
 
 ## Boards
 
@@ -66,13 +89,15 @@ Drag to pan, scroll to zoom.
 
 | Folder | What | Depends on |
 | --- | --- | --- |
-| `src/domain` | Board, notes, relation pairs; pure commands such as `applyChain` | nothing |
+| `src/domain` | Board, notes, relation pairs, day plans; pure commands such as `applyChain` and `carryOver` | nothing |
 | `src/parser` | Command-bar syntax, resolving it against a board, autocomplete | domain |
 | `src/layout` | Cluster tree layout and edge geometry, as pure functions | nothing |
-| `src/storage` | `BoardRepository`, and its HTTP implementation for the PoC | domain |
+| `src/storage` | `BoardRepository` and `DayRepository`, and their HTTP implementations for the PoC | domain |
 | `src/ui` | Vue components, the board store, camera and animation | all of the above |
 | `server` | The local JSON-file API | nothing |
 
 To swap storage (a database, a multi-user API), implement `BoardRepository` and
-pass it in `src/main.ts`. The board JSON has a `schemaVersion` and an `ownerId`
-(null for now); `src/storage/serialize.ts` is where migrations go.
+pass it in `src/main.ts` (likewise `DayRepository` for day plans). The board
+and day JSON both have a `schemaVersion` and an `ownerId` (null for now);
+`src/storage/serialize.ts` is where migrations go. A note's optional
+`estimate` (minutes) came with board schema 3.

@@ -1,15 +1,7 @@
 import type { Board, BoardId } from '../domain'
-import {
-  BoardNotFoundError,
-  RepositoryError,
-  RepositoryUnavailableError,
-  type BoardRepository,
-  type BoardSummary,
-} from './BoardRepository'
+import { BoardNotFoundError, RepositoryError, type BoardRepository, type BoardSummary } from './BoardRepository'
+import { apiRequest } from './http'
 import { parseBoard, parseSummaries } from './serialize'
-
-/** Set by `server/app.ts` on every response. */
-const API_HEADER = 'X-Chevron-Api'
 
 /** The PoC repository: boards as JSON files, through the local API in `server/`. */
 export class HttpBoardRepository implements BoardRepository {
@@ -45,17 +37,8 @@ export class HttpBoardRepository implements BoardRepository {
     if (!res.ok && res.status !== 404) throw new RepositoryError(`Deleting failed (${res.status}).`)
   }
 
-  private async request(path: string, init: RequestInit): Promise<Response> {
-    let res: Response
-    try {
-      res = await this.fetchFn(this.baseUrl + path, init)
-    } catch (e) {
-      throw new RepositoryUnavailableError(e instanceof Error ? e.message : 'The local API is unreachable.')
-    }
-    // Without this header the answer came from something else, such as the
-    // Vite dev proxy reporting that the API isn't running.
-    if (!res.headers.has(API_HEADER)) throw new RepositoryUnavailableError('The local API is unreachable.')
-    return res
+  private request(path: string, init: RequestInit): Promise<Response> {
+    return apiRequest(this.fetchFn, this.baseUrl + path, init)
   }
 }
 
