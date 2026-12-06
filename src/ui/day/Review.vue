@@ -376,7 +376,8 @@ function meta(s: ItemSummary) {
 /* Phone: two tiles a row; each todo stacks its bar under its text, the toggle beside it. */
 @media (max-width: 639px) {
   .inner {
-    padding: 12px 12px 140px;
+    /* Room at the top for the now pill, which floats over the review. */
+    padding: 44px 12px 140px;
   }
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));

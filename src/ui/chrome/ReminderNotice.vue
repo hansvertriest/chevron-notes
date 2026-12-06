@@ -34,19 +34,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="reminders.reminder.value" class="n reminder" role="alertdialog" aria-label="Block ended">
+  <div v-if="reminders.reminder.value" class="rem" role="alertdialog" aria-label="Block ended">
     <span class="msg">⏰ {{ reminders.reminder.value.message }}</span>
     <span class="acts">
-      <button class="u" type="button" :disabled="busy" title="Make the block 15 minutes longer" @click="reminders.extend()">+15m</button>
-      <button class="u" type="button" :disabled="busy" @click="act(reminders.done)">✓ Done</button>
-      <button class="u" type="button" :disabled="busy" title="Stop this one and start the next" @click="act(reminders.next)">Next ▸</button>
-      <button class="u x" type="button" title="Dismiss (Esc)" @click="reminders.dismiss()">Dismiss</button>
+      <button class="ra" type="button" :disabled="busy" title="Make the block 15 minutes longer" @click="reminders.extend()">+15m</button>
+      <button class="ra" type="button" :disabled="busy" @click="act(reminders.done)">✓ Done</button>
+      <button class="ra" type="button" :disabled="busy" title="Stop this one and start the next" @click="act(reminders.next)">Next ▸</button>
+      <button class="ra x" type="button" title="Dismiss (Esc)" @click="reminders.dismiss()">Dismiss</button>
     </span>
   </div>
 </template>
 
 <style scoped>
-.n {
+.rem {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   flex-wrap: wrap;
 }
-.u {
+.ra {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
   padding: 3px 9px;
   cursor: pointer;
 }
-.u:disabled {
+.ra:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 @media (pointer: coarse) {
-  .u {
+  .ra {
     min-height: 40px;
     padding: 6px 12px;
   }

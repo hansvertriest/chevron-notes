@@ -6,7 +6,7 @@ import { useClock } from '../state/useClock'
 import { useMediaQuery } from '../viewport'
 import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
-import { dayTitle } from './dates'
+import { dayTitle, weekdayOf } from './dates'
 import Review from './Review.vue'
 import { useReminders } from './useReminders'
 import Timeline from './Timeline.vue'
@@ -83,7 +83,8 @@ const ghost = computed(() => {
   return { text: p.text, x: drag.state.x, y: drag.state.y }
 })
 
-const title = computed(() => (day.plan.value ? dayTitle(day.plan.value.date) : 'Today'))
+/** On a phone only the weekday, so the Review button fits beside the Canvas/Day tabs. */
+const title = computed(() => (day.plan.value ? (phone.value ? weekdayOf : dayTitle)(day.plan.value.date) : 'Today'))
 
 const summary = computed(() => {
   const items = day.plan.value?.items ?? []
@@ -213,6 +214,12 @@ const summary = computed(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.top.phone {
+  padding-left: 10px;
+}
+.top.phone .title {
+  max-width: none;
 }
 .sp {
   flex: 1;
