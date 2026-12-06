@@ -1,4 +1,4 @@
-import { DAY_SCHEMA_VERSION, isLocalDate, SCHEMA_VERSION, type Board, type DayPlan, type LocalDate } from '../domain'
+import { DAY_SCHEMA_VERSION, isLocalDate, repairSessions, SCHEMA_VERSION, type Board, type DayPlan, type LocalDate } from '../domain'
 import { RepositoryError, type BoardSummary } from './BoardRepository'
 import type { TodoIndexEntry } from './DayRepository'
 
@@ -76,7 +76,9 @@ export function parseDay(stored: unknown): DayPlan {
     // At most one timer runs, across the whole day.
     stored.items.flatMap((i) => (i as { sessions: { end: unknown }[] }).sessions).filter((s) => s.end === null).length <= 1
   if (!ok) throw new RepositoryError('The stored day is malformed.')
-  return stored as unknown as DayPlan
+  // A session saved while the clock went backwards ends before it starts: it
+  // is repaired (ended at its start), not refused.
+  return repairSessions(stored as unknown as DayPlan)
 }
 
 function isPlanItem(i: unknown): boolean {
@@ -98,14 +100,11 @@ function isPlanItem(i: unknown): boolean {
   )
 }
 
-/** A session with readable timestamps that doesn't end before it starts. */
+/** A session with readable timestamps (one that ends before it starts is repaired later). */
 function isSession(s: unknown): boolean {
   if (!isObject(s) || !isString(s.start) || !isNullable(s.end, isString)) return false
-  const start = Date.parse(s.start)
-  if (!Number.isFinite(start)) return false
-  if (s.end === null) return true
-  const end = Date.parse(s.end as string)
-  return Number.isFinite(end) && end >= start
+  if (!Number.isFinite(Date.parse(s.start))) return false
+  return s.end === null || Number.isFinite(Date.parse(s.end as string))
 }
 
 /** The list of stored dates from the API, checked. */

@@ -107,7 +107,7 @@ describe('parseDay', () => {
       expect(() => parseDay(bad)).toThrow(RepositoryError)
   })
 
-  it('rejects more than one running session, and sessions that end before they start', () => {
+  it('rejects more than one running session, and repairs sessions that end before they start', () => {
     const day = storedDay()
     const item = day.items[0]!
     const t = (hhmm: string) => `2026-12-05T${hhmm}:00.000Z`
@@ -116,7 +116,11 @@ describe('parseDay', () => {
     expect(() => parseDay(withSessions({ start: t('09:00'), end: null }, { start: t('10:00'), end: null }))).toThrow(RepositoryError)
     const other = { ...item, id: 'other', ref: { boardId: 'b', noteId: 'm' } }
     expect(() => parseDay({ ...day, items: [item, other] })).toThrow(RepositoryError)
-    expect(() => parseDay(withSessions({ start: t('10:00'), end: t('09:00') }))).toThrow(RepositoryError)
+    // The clock went backwards: the session ends at its start instead.
+    expect(parseDay(withSessions({ start: t('10:00'), end: t('09:00') })).items[0]!.sessions).toEqual([
+      { start: t('10:00'), end: t('10:00') },
+    ])
+    expect(() => parseDay(withSessions({ start: t('09:00'), end: 'later' }))).toThrow(RepositoryError)
     expect(() => parseDay(withSessions({ start: 'soon', end: null }))).toThrow(RepositoryError)
     // A closed session and one running one are fine, as is a zero-length one.
     const ok = withSessions({ start: t('09:00'), end: t('09:00') }, { start: t('10:00'), end: null })

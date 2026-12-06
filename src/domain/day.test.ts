@@ -16,11 +16,14 @@ import {
   nextFreeSlot,
   nextItem,
   planBlock,
+  reconcile,
   refreshText,
+  repairSessions,
   removeItem,
   reopenItem,
   resizeBlock,
   runningItem,
+  runningMinutes,
   splitAtMidnight,
   startItem,
   startOfDay,
@@ -184,6 +187,35 @@ describe('the timer', () => {
     plan = reopenItem(plan, 'item1')
     expect(plan.items[0]!.doneAt).toBeNull()
   })
+
+  it('never ends a session before it starts when the clock went backwards', () => {
+    const { ctx, set } = clock()
+    let plan = startItem(dayWith(ctx, 'a', 'b'), 'item1', ctx)
+    set('08:50')
+    expect(runningMinutes(plan, ctx.now())).toBe(0)
+    plan = startItem(plan, 'item2', ctx)
+    expect(plan.items[0]!.sessions).toEqual([{ start: at('2026-12-05', '09:00'), end: at('2026-12-05', '09:00') }])
+    set('08:40')
+    plan = stopRunning(plan, ctx)
+    expect(plan.items[1]!.sessions[0]!.end).toBe(at('2026-12-05', '08:50'))
+  })
+
+  it('repairs stored sessions that end before they start', () => {
+    const { ctx } = clock()
+    const plan = dayWith(ctx, 'a')
+    expect(repairSessions(plan)).toBe(plan)
+    const bad = { ...plan, items: [{ ...plan.items[0]!, sessions: [{ start: at('2026-12-05', '10:00'), end: at('2026-12-05', '09:00') }] }] }
+    expect(repairSessions(bad).items[0]!.sessions).toEqual([{ start: at('2026-12-05', '10:00'), end: at('2026-12-05', '10:00') }])
+  })
+
+  it('stops the timer of a todo that was done elsewhere', () => {
+    const { ctx, set } = clock()
+    let plan = startItem(dayWith(ctx, 'a'), 'item1', ctx)
+    set('09:40')
+    plan = reconcile(plan, () => ({ state: 'closed' }), ctx.now())
+    expect(plan.items[0]!.doneAt).toBe(at('2026-12-05', '09:40'))
+    expect(plan.items[0]!.sessions).toEqual([{ start: at('2026-12-05', '09:00'), end: at('2026-12-05', '09:40') }])
+  })
 })
 
 describe('nextItem', () => {
@@ -284,7 +316,8 @@ describe('midnight', () => {
     let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
     prev = startItem(prev, 'item1', ctx)
     const carried = carryOver(prev, '2026-12-05', () => true, ctx)
-    const split = splitAtMidnight(prev, carried)
+    const split = splitAtMidnight(prev, carried, at('2026-12-05', '00:00'))
+    expect(split.continued).toBe(true)
     expect(runningItem(split.prev)).toBeUndefined()
     expect(split.prev.items[0]!.sessions[0]!.end).toBe(endOfDay('2026-12-04').toISOString())
     const running = runningItem(split.next)!
@@ -296,9 +329,25 @@ describe('midnight', () => {
     const { ctx } = clock('2026-12-04', '23:30')
     let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
     prev = startItem(prev, 'item1', ctx)
-    const split = splitAtMidnight(prev, createDay('2026-12-05'))
+    const split = splitAtMidnight(prev, createDay('2026-12-05'), at('2026-12-05', '00:00'))
+    expect(split.continued).toBe(false)
     expect(runningItem(split.prev)).toBeUndefined()
     expect(split.next.items).toEqual([])
+  })
+
+  it('stops at midnight without going on when the new day is noticed late (the device slept)', () => {
+    const { ctx } = clock('2026-12-04', '23:30')
+    let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
+    prev = startItem(prev, 'item1', ctx)
+    const carried = carryOver(prev, '2026-12-05', () => true, ctx)
+    // Within the grace period the timer goes on...
+    expect(splitAtMidnight(prev, carried, at('2026-12-05', '00:01')).continued).toBe(true)
+    // ...but a tick at 07:12 means the laptop slept: the night isn't counted.
+    const split = splitAtMidnight(prev, carried, at('2026-12-05', '07:12'))
+    expect(split.continued).toBe(false)
+    expect(split.prev.items[0]!.sessions[0]!.end).toBe(endOfDay('2026-12-04').toISOString())
+    expect(runningItem(split.next)).toBeUndefined()
+    expect(split.next).toBe(carried)
   })
 })
 

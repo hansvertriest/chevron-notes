@@ -266,14 +266,43 @@ export function removeItem(plan: DayPlan, id: string): DayPlan {
   return { ...plan, items: plan.items.filter((i) => i.id !== id) }
 }
 
+/**
+ * The end of a session closed at `at`: never before its start, so a clock
+ * that went backwards gives an empty session rather than a negative one.
+ */
+function closedAt(start: string, at: string): string {
+  return Date.parse(at) < Date.parse(start) ? start : at
+}
+
 /** Closes the running session, if any, at `at`. */
 function closeRunning(plan: DayPlan, at: string): DayPlan {
   const running = runningItem(plan)
   if (!running) return plan
   return mapItem(plan, running.id, (i) => ({
     ...i,
-    sessions: i.sessions.map((s) => (s.end === null ? { ...s, end: at } : s)),
+    sessions: i.sessions.map((s) => (s.end === null ? { ...s, end: closedAt(s.start, at) } : s)),
   }))
+}
+
+/**
+ * Sessions that end before they start (written while the clock went
+ * backwards) end at their start instead. Returns the same plan when there are none.
+ */
+export function repairSessions(plan: DayPlan): DayPlan {
+  const bad = (s: Session) => s.end !== null && Date.parse(s.end) < Date.parse(s.start)
+  if (!plan.items.some((i) => i.sessions.some(bad))) return plan
+  return {
+    ...plan,
+    items: plan.items.map((i) =>
+      i.sessions.some(bad) ? { ...i, sessions: i.sessions.map((s) => (bad(s) ? { ...s, end: s.start } : s)) } : i,
+    ),
+  }
+}
+
+/** Minutes the running session has lasted at `now`; 0 when nothing runs. */
+export function runningMinutes(plan: DayPlan, now: string): number {
+  const s = runningItem(plan)?.sessions.find((x) => x.end === null)
+  return s ? Math.max(0, (Date.parse(now) - Date.parse(s.start)) / 60_000) : 0
 }
 
 /** Starts the timer on an item, stopping whatever ran before at the same instant. */
@@ -327,7 +356,9 @@ export function reconcile(
     const doneAt = s.state === 'closed' ? (i.doneAt ?? now) : null
     if (text === i.text && doneAt === i.doneAt) return i
     changed = true
-    return { ...i, text, doneAt }
+    // Done elsewhere while its timer ran: the timer stops.
+    const sessions = doneAt && !i.doneAt ? i.sessions.map((x) => (x.end === null ? { ...x, end: closedAt(x.start, now) } : x)) : i.sessions
+    return { ...i, text, doneAt, sessions }
   })
   return changed ? { ...plan, items } : plan
 }
@@ -370,20 +401,35 @@ export function carryOver(
 }
 
 /**
+ * How late after midnight the new day may be noticed for the timer to go on
+ * across it. Later than that the device most likely slept, and the time since
+ * midnight wasn't work.
+ */
+export const MIDNIGHT_GRACE_MS = 2 * 60_000
+
+/**
  * The timer ran past midnight with the app open: the session is closed at the
  * end of `prev`, and a new one starts at the start of `next` on the same todo
- * when `next` has it (as carried). When it doesn't, the timer just stops.
+ * when `next` has it (as carried). It just stops instead when `next` doesn't
+ * have it, or when `now` (the moment the new day was noticed) is more than
+ * `MIDNIGHT_GRACE_MS` after `next` began. `continued` says which happened.
  */
-export function splitAtMidnight(prev: DayPlan, next: DayPlan): { prev: DayPlan; next: DayPlan } {
+export function splitAtMidnight(
+  prev: DayPlan,
+  next: DayPlan,
+  now: string,
+): { prev: DayPlan; next: DayPlan; continued: boolean } {
   const running = runningItem(prev)
-  if (!running) return { prev, next }
+  if (!running) return { prev, next, continued: false }
   const closed = closeAtEndOfDay(prev)
   const carried = itemByRef(next, running.ref)
-  if (!carried || carried.doneAt) return { prev: closed, next }
+  const late = Date.parse(now) - startOfDay(next.date).getTime() > MIDNIGHT_GRACE_MS
+  if (!carried || carried.doneAt || late) return { prev: closed, next, continued: false }
   const start = startOfDay(next.date).toISOString()
   const stopped = closeRunning(next, start)
   return {
     prev: closed,
     next: mapItem(stopped, carried.id, (i) => ({ ...i, sessions: [...i.sessions, { start, end: null }] })),
+    continued: true,
   }
 }
