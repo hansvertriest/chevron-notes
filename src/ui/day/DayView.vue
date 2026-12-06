@@ -27,7 +27,11 @@ const tablet = useMediaQuery('(max-width: 899px)')
 const phone = useMediaQuery('(max-width: 639px)')
 const drawerOpen = ref(false)
 
+/** A todo dragged out of the drawer onto the timeline: the drawer slides away so it doesn't cover it. */
+const drawerAway = ref(false)
+
 function onDrop(p: DragPayload, t: NonNullable<DropTarget>) {
+  if (p.kind === 'todo') drawerOpen.value = false
   if (t.kind === 'backlog') {
     if (p.kind === 'move') day.unplan(p.itemId)
     return
@@ -41,6 +45,19 @@ const root = ref<HTMLElement | null>(null)
 const drag = createPlanDrag(onDrop)
 provide(PLAN_DRAG, drag)
 useDragHost(drag, root)
+
+watch(
+  () => drag.state.target?.kind,
+  (kind) => {
+    if (kind === 'timeline' && drag.state.payload?.kind === 'todo' && tablet.value && drawerOpen.value) drawerAway.value = true
+  },
+)
+watch(
+  () => drag.state.payload,
+  (p) => {
+    if (!p) drawerAway.value = false
+  },
+)
 
 /** The card under the finger or mouse while it isn't over the timeline. */
 const ghost = computed(() => {
@@ -107,7 +124,7 @@ watch(day.notice, (n) => {
 
     <Agenda v-else-if="phone" :now="now" @show="emit('show', $event)" />
     <div v-else class="body" :class="{ tablet, open: drawerOpen }">
-      <Backlog v-show="!tablet || drawerOpen" class="side" @show="emit('show', $event)" />
+      <Backlog v-show="!tablet || drawerOpen" class="side" :class="{ away: drawerAway }" @show="emit('show', $event)" />
       <Timeline :now="now" :px-per-minute="1.5" @show="emit('show', $event)" />
     </div>
 
@@ -190,6 +207,12 @@ watch(day.notice, (n) => {
   bottom: 0;
   z-index: 4;
   box-shadow: var(--shadow);
+  transition: transform 0.15s ease-out;
+}
+/* Moved off screen rather than hidden, so the card being dragged stays in the page. */
+.body.tablet .side.away {
+  transform: translateX(-100%);
+  pointer-events: none;
 }
 .msg {
   display: flex;
