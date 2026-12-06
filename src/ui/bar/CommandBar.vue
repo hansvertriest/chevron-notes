@@ -14,16 +14,21 @@ import {
 } from '../../domain'
 import {
   applyPick,
+  commandQuery,
+  commandSuggestions,
   completionContext,
   noteInsert,
   noteOptions,
+  parseCommand,
   relationInsert,
   relationOptions,
   resolveChain,
+  type CommandName,
   type RelationOption,
 } from '../../parser'
 import { joinsToday, type BarActions, type BarView } from '../state/barActions'
 import { useBoardStore } from '../state/boardStore'
+import { useDayStore } from '../state/dayStore'
 import DefineRelation from './DefineRelation.vue'
 import PreviewChips, { type PlanChip } from './PreviewChips.vue'
 import { useMediaQuery } from '../viewport'
@@ -42,9 +47,12 @@ const emit = defineEmits<{
   submitted: [result: ChainResult]
   tabToNodes: []
   retryLoad: []
+  /** `/today` or `/wrap`: the screen to show. */
+  open: [screen: 'day' | 'review']
 }>()
 
 const store = useBoardStore()
+const day = useDayStore()
 const narrow = useMediaQuery('(max-width: 640px)')
 const input = ref<HTMLTextAreaElement>()
 const definePanel = ref<InstanceType<typeof DefineRelation>>()
@@ -60,9 +68,43 @@ const defining = ref<{ name: string; error: string | null } | null>(null)
 const target = computed(() => props.actions.target(value.value, props.view))
 const board = computed(() => props.actions.boardFor(target.value))
 const chain = computed(() => resolveChain(board.value, value.value))
-const context = computed(() =>
-  suppressed.value || defining.value ? null : completionContext(board.value, value.value.slice(0, cursor.value)),
-)
+/** A known `/word` at the start: a command, not a note. */
+const command = computed(() => parseCommand(value.value))
+const context = computed(() => {
+  if (suppressed.value || defining.value) return null
+  const c = completionContext(board.value, value.value.slice(0, cursor.value))
+  // A command only links notes: `/now @better logging`.
+  return command.value && c?.kind !== 'note' ? null : c
+})
+
+/** What ↵ will do with the command typed, so `/now pr` shows which todo it means. */
+const commandPreview = computed<{ text: string; bad?: boolean } | null>(() => {
+  const c = command.value
+  if (!c) return null
+  const running = day.running.value
+  const next = day.upNext.value
+  const quote = (t: string) => `“${t}”`
+  switch (c.name) {
+    case 'today':
+      return { text: 'Open the Day view' }
+    case 'wrap':
+      return { text: 'Open the end-of-day review' }
+    case 'stop':
+      return running ? { text: `■ Stop ${quote(running.text)}` } : { text: 'No timer is running', bad: true }
+    case 'next':
+      return next ? { text: `▶ Start ${quote(next.text)}` } : { text: 'Nothing else is on today', bad: true }
+    case 'done':
+      if (!running) return { text: 'No timer is running', bad: true }
+      return { text: `✓ Finish ${quote(running.text)}${next ? ` · ▶ ${quote(next.text)}` : ''}` }
+    case 'now': {
+      const { query, note } = commandQuery(c.arg)
+      if (!query) return next ? { text: `▶ Start ${quote(next.text)} (next)` } : { text: 'Nothing is on today', bad: true }
+      const found = day.findTodo(query, note)
+      return typeof found === 'string' ? { text: found, bad: true } : { text: `▶ Start ${quote(found.text)}` }
+    }
+  }
+  return null
+})
 const busy = ref(false)
 
 /** Chips after each node: a bad `~`/`@time`, and for todos joining today their estimate, block and "today". */
@@ -87,11 +129,14 @@ const planChips = computed<PlanChip[][]>(() =>
 const planErrors = computed(() => new Set(planChips.value.flat().filter((c) => c.kind === 'err').map((c) => c.text)))
 
 type Suggestions =
+  | { kind: 'command'; items: { name: CommandName; hint: string }[]; start: 0 }
   | { kind: 'note'; items: Note[]; start: number }
   | { kind: 'relation'; items: RelationOption[]; start: number }
   | { kind: null; items: []; start: 0 }
 
 const suggestions = computed<Suggestions>(() => {
+  const commands = suppressed.value || defining.value ? [] : commandSuggestions(value.value)
+  if (commands.length) return { kind: 'command', items: commands, start: 0 }
   const c = context.value
   if (c?.kind === 'note') return { kind: 'note', items: noteOptions(board.value, c.query), start: c.start }
   if (c?.kind === 'relation')
@@ -105,7 +150,7 @@ const peeked = computed(() => (suggestions.value.kind === 'note' ? (suggestions.
 watch(peeked, (id) => emit('peek', id))
 
 watch(chain, (c) => {
-  if (target.value.standalone) return emit('highlight', [])
+  if (target.value.standalone || command.value) return emit('highlight', [])
   const ids = c.parts.flatMap((p) => (p.kind === 'node' && p.noteId ? [p.noteId] : []))
   emit('highlight', ids)
 })
@@ -113,6 +158,7 @@ watch(chain, (c) => {
 /** Errors wait until the chain looks finished, so typing ` -improves> ` doesn't flash red. */
 const shownMessage = computed(() => {
   if (message.value) return message.value
+  if (command.value) return null
   if (/\s\/?-[a-z0-9_-]*>?\s*$/i.test(value.value)) return null
   return chain.value.errors.find((e) => !planErrors.value.has(e)) ?? null
 })
@@ -149,6 +195,13 @@ function pick(i = selected.value) {
   const s = suggestions.value
   const item = s.items[i]
   if (!item) return
+  if (s.kind === 'command') {
+    const name = (item as { name: CommandName }).name
+    // Commands that take nothing run at once; /now waits for what to start.
+    if (name === 'now') return setValue('/now ', 5)
+    setValue(`/${name}`, name.length + 1)
+    return void submit()
+  }
   const insert = s.kind === 'note' ? noteInsert(item as Note) : relationInsert(item as RelationOption)
   const r = applyPick(value.value, cursor.value, s.start, insert)
   setValue(r.value, r.cursor)
@@ -159,6 +212,7 @@ async function submit() {
   // While a relation is being defined, ↵ (typed or tapped) creates it and then adds the chain.
   if (defining.value) return definePanel.value?.create()
   if (!value.value.trim() || busy.value) return
+  if (command.value) return runCommand()
   const c = chain.value
   const error = c.errors[0]
   if (error) {
@@ -181,6 +235,23 @@ async function submit() {
     if (!r.target.standalone) emit('submitted', r.result)
   } catch (e) {
     message.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runCommand() {
+  const cmd = command.value!
+  const typed = value.value
+  busy.value = true
+  try {
+    const r = await props.actions.command(cmd)
+    if (r.error) {
+      message.value = r.error
+      return
+    }
+    if (value.value === typed) setValue('', 0)
+    if (r.open) emit('open', r.open)
   } finally {
     busy.value = false
   }
@@ -255,10 +326,26 @@ defineExpose({ focus })
     </div>
     <div v-else-if="suggestions.items.length" class="box pop" role="listbox">
       <div class="hd">
-        <template v-if="suggestions.kind === 'note'">Link an existing note · <kbd>↑↓</kbd> <kbd>Tab</kbd></template>
+        <template v-if="suggestions.kind === 'command'">Command · <kbd>↑↓</kbd> <kbd>Tab</kbd></template>
+        <template v-else-if="suggestions.kind === 'note'">Link an existing note · <kbd>↑↓</kbd> <kbd>Tab</kbd></template>
         <template v-else>Relation · <kbd>↑↓</kbd> <kbd>Tab</kbd> · the canvas always shows the first name of a pair</template>
       </div>
-      <template v-if="suggestions.kind === 'note'">
+      <template v-if="suggestions.kind === 'command'">
+        <div
+          v-for="(c, i) in suggestions.items"
+          :key="c.name"
+          class="it"
+          :class="{ on: i === selected }"
+          role="option"
+          :aria-selected="i === selected"
+          @mousedown.prevent
+          @click="pick(i)"
+          @mouseenter="selected = i"
+        >
+          <span class="mono">/{{ c.name }}</span><span class="sub">{{ c.hint }}</span>
+        </div>
+      </template>
+      <template v-else-if="suggestions.kind === 'note'">
         <div
           v-for="(n, i) in suggestions.items"
           :key="n.id"
@@ -293,8 +380,11 @@ defineExpose({ focus })
     </div>
 
     <div class="box">
+      <div v-if="commandPreview" class="cmd" :class="{ bad: commandPreview.bad || message }" role="status">
+        {{ message ?? commandPreview.text }}
+      </div>
       <PreviewChips
-        v-if="value.trim()"
+        v-else-if="value.trim()"
         :chain="chain"
         :plan-chips="planChips"
         :board-name="view === 'day' ? target.boardName : null"
@@ -333,6 +423,7 @@ defineExpose({ focus })
         <span><kbd>@</kbd> link note</span>
         <span><kbd>␣-</kbd> relation</span>
         <span><kbd>~30m</kbd> <kbd>@11:00</kbd> after TODO:</span>
+        <span><kbd>/now</kbd> <kbd>/done</kbd> timer</span>
         <span><kbd>Tab</kbd> pick / go to notes</span>
         <span><kbd>Esc</kbd> close</span>
         <span><kbd>/</kbd> back to bar</span>
@@ -417,6 +508,17 @@ defineExpose({ focus })
 }
 .mono {
   font-family: var(--mono);
+}
+.cmd {
+  padding: 8px 12px 0 30px;
+  font-size: 12px;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmd.bad {
+  color: var(--negative);
 }
 .in-row {
   display: flex;

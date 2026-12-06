@@ -112,3 +112,26 @@ describe('bar actions', () => {
     expect(bar.boardFor(t).notes.map((n) => n.text)).toEqual(['Call dentist'])
   })
 })
+
+describe('bar commands', () => {
+  it('runs /now, /next, /done and /stop on today, and sends /today and /wrap to their screens', async () => {
+    const { bar, boardRepo, actions, day } = await setup()
+    await bar.submit('TODO: Review PR ~20m', 'canvas')
+    await bar.submit('TODO: Call dentist ~5m', 'canvas')
+    expect(await bar.command({ name: 'now', arg: 'pr' })).toEqual({ error: null })
+    expect(day.running.value?.text).toBe('Review PR')
+    expect(await bar.command({ name: 'next', arg: '' })).toEqual({ error: null })
+    expect(day.running.value?.text).toBe('Call dentist')
+    expect(await bar.command({ name: 'done', arg: '' })).toEqual({ error: null })
+    await actions.whenWritten()
+    const work = [...boardRepo.stored.values()].find((b) => b.name === 'Work')!
+    expect(noteNamed(work.notes, 'Call dentist') && (work.notes.find((n) => n.text === 'Call dentist')!.labels ?? [])).not.toContain('todo')
+    // The next one is the todo stopped by /next.
+    expect(day.running.value?.text).toBe('Review PR')
+    expect(await bar.command({ name: 'stop', arg: '' })).toEqual({ error: null })
+    expect((await bar.command({ name: 'stop', arg: '' })).error).toMatch(/No timer/)
+    expect((await bar.command({ name: 'now', arg: 'zzz' })).error).toMatch(/No open todo/)
+    expect(await bar.command({ name: 'today', arg: '' })).toEqual({ error: null, open: 'day' })
+    expect(await bar.command({ name: 'wrap', arg: '' })).toEqual({ error: null, open: 'review' })
+  })
+})

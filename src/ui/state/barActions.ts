@@ -10,7 +10,7 @@ import {
   type ChainResult,
   type Context,
 } from '../../domain'
-import { parseChain, resolveChain, type ResolvedChain, type ResolvedNode } from '../../parser'
+import { commandQuery, parseChain, resolveChain, type Command, type ResolvedChain, type ResolvedNode } from '../../parser'
 import type { BoardStore } from './boardStore'
 import type { DayStore, TypedTodo } from './dayStore'
 import type { TodoActions } from './todoActions'
@@ -49,9 +49,15 @@ export function joinsToday(node: ResolvedNode, view: BarView): boolean {
   return view === 'day' || node.plan?.estimate !== undefined || node.plan?.at !== undefined
 }
 
+/** What a bar command did: why it failed, and which screen the app should show. */
+export interface CommandOutcome {
+  error: string | null
+  open?: 'day' | 'review'
+}
+
 export function createBarActions(
   boards: Pick<BoardStore, 'board' | 'loadState' | 'knowBoard'>,
-  day: Pick<DayStore, 'addTyped'>,
+  day: Pick<DayStore, 'addTyped' | 'ensureLoaded' | 'plan' | 'loadError' | 'startMatching' | 'stop' | 'startNext' | 'doneAndNext'>,
   actions: Pick<TodoActions, 'addChainTo' | 'readBoard'>,
   ctx: Context = systemContext,
 ) {
@@ -128,7 +134,26 @@ export function createBarActions(
     return { result, target: { ...t, boardName: board.name }, warning: failed && `Added, but not to today: ${failed}` }
   }
 
-  return { todosBoard, target, boardFor, loadTodosBoard, submit }
+  /**
+   * Runs a bar command. `/now`, `/stop`, `/next` and `/done` work on today's
+   * timer, loading today first when needed; `/today` and `/wrap` only say
+   * where to go.
+   */
+  async function command(cmd: Command): Promise<CommandOutcome> {
+    if (cmd.name === 'today') return { error: null, open: 'day' }
+    if (cmd.name === 'wrap') return { error: null, open: 'review' }
+    await day.ensureLoaded()
+    if (!day.plan.value) return { error: `Today’s plan isn’t loaded${day.loadError.value ? `: ${day.loadError.value}` : '.'}` }
+    if (cmd.name === 'now') {
+      const { query, note } = commandQuery(cmd.arg)
+      return { error: day.startMatching(query, note) }
+    }
+    if (cmd.name === 'stop') return { error: day.stop() }
+    if (cmd.name === 'next') return { error: day.startNext() }
+    return { error: await day.doneAndNext() }
+  }
+
+  return { todosBoard, target, boardFor, loadTodosBoard, submit, command }
 }
 
 export type BarActions = ReturnType<typeof createBarActions>
