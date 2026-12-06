@@ -433,3 +433,87 @@ export function splitAtMidnight(
     continued: true,
   }
 }
+
+/* ---------- the end of the day ---------- */
+
+/** Whether an unfinished item moves to the next day. */
+export function setCarry(plan: DayPlan, id: string, carry: boolean): DayPlan {
+  const item = itemById(plan, id)
+  if (!item) throw new DomainError('That todo is not on this day.')
+  if (item.carry === carry) return plan
+  return mapItem(plan, id, (i) => ({ ...i, carry }))
+}
+
+/** Closes the day: the timer stops and `wrappedAt` records when. Closing it again changes nothing. */
+export function wrapDay(plan: DayPlan, ctx: Context): DayPlan {
+  if (plan.wrappedAt) return plan
+  const now = ctx.now()
+  return { ...closeRunning(plan, now), wrappedAt: now }
+}
+
+/** Opens a closed day again, to go on working on it. */
+export function unwrapDay(plan: DayPlan): DayPlan {
+  return plan.wrappedAt ? { ...plan, wrappedAt: null } : plan
+}
+
+/** One item in the end-of-day review. */
+export interface ItemSummary {
+  item: PlanItem
+  /** The note's estimate, when it has one. */
+  estimate: number | undefined
+  /** Whole minutes tracked on this day. */
+  today: number
+  /** Minutes tracked on earlier days, before it was carried here. */
+  prior: number
+  /** `today + prior` is more than the estimate. */
+  over: boolean
+}
+
+export interface DaySummary {
+  items: ItemSummary[]
+  /** Items counted for "done of total"; todos whose note is gone are left out. */
+  total: number
+  done: number
+  /** Minutes tracked on this day, on every item. */
+  tracked: number
+  /** Minutes tracked on earlier days on the items carried here. */
+  prior: number
+  /** The length of every block planned on this day. */
+  planned: number
+  /** The estimates of the items that have one. */
+  estimated: number
+  /** Tracked minutes (this day and before) on the items that have an estimate: what `estimated` compares to. */
+  trackedAgainstEstimate: number
+}
+
+/**
+ * What the review shows: per item, its estimate against the time tracked on
+ * it (this day's and earlier days' apart), and the totals for the day.
+ * `estimateOf` reads the note's estimate; `gone` says a todo's note is deleted.
+ */
+export function summary(
+  plan: DayPlan,
+  now: string,
+  estimateOf: (ref: TodoRef) => number | undefined,
+  gone: (item: PlanItem) => boolean = () => false,
+): DaySummary {
+  const items = plan.items.map((item): ItemSummary => {
+    const estimate = estimateOf(item.ref)
+    const today = actualMinutes(item, now)
+    const prior = item.priorMinutes
+    return { item, estimate, today, prior, over: estimate !== undefined && today + prior > estimate }
+  })
+  const counted = items.filter((s) => !gone(s.item))
+  const sum = (xs: ItemSummary[], f: (s: ItemSummary) => number) => xs.reduce((n, s) => n + f(s), 0)
+  const estimated = items.filter((s) => s.estimate !== undefined)
+  return {
+    items,
+    total: counted.length,
+    done: counted.filter((s) => s.item.doneAt).length,
+    tracked: sum(items, (s) => s.today),
+    prior: sum(items, (s) => s.prior),
+    planned: sum(items, (s) => s.item.block?.minutes ?? 0),
+    estimated: sum(estimated, (s) => s.estimate!),
+    trackedAgainstEstimate: sum(estimated, (s) => s.today + s.prior),
+  }
+}

@@ -24,6 +24,10 @@ import {
   reopenItem,
   resizeBlock,
   runningItem,
+  setCarry,
+  summary,
+  unwrapDay,
+  wrapDay,
   runningMinutes,
   splitAtMidnight,
   startItem,
@@ -306,6 +310,73 @@ describe('carryOver', () => {
     let prev = addItem(createDay('2026-12-04'), ref('a'), 'a', ctx)
     prev = startItem(prev, 'item1', ctx)
     expect(carryOver(prev, '2026-12-05', () => true, ctx).items[0]!.priorMinutes).toBe(60)
+  })
+})
+
+describe('the end of the day', () => {
+  it('sums estimate against actual: no estimate, over, under and carried time', () => {
+    const { ctx, set } = clock()
+    let p = dayWith(ctx, 'a', 'b', 'c', 'd', 'gone')
+    p = planBlock(p, 'item1', 540, 20)
+    p = planBlock(p, 'item2', 600, 30)
+    p = startItem(p, 'item1', ctx) // a: 09:00–09:25, 25m against ~20m: over
+    set('09:25')
+    p = startItem(p, 'item2', ctx) // b: 09:25–09:35, 10m against ~30m: under
+    set('09:35')
+    p = finishItem(p, 'item2', ctx)
+    p = startItem(p, 'item3', ctx) // c: no estimate, running since 09:35
+    p = { ...p, items: p.items.map((i) => (i.id === 'item4' ? { ...i, priorMinutes: 50 } : i)) } // d: 50m earlier, ~45m
+    p = startItem(p, 'item5', ctx) // gone: 09:35–09:40, its note deleted
+    set('09:40')
+    p = stopRunning(p, ctx)
+    p = startItem(p, 'item3', ctx)
+    set('09:45')
+
+    const estimates: Record<string, number> = { a: 20, b: 30, d: 45 }
+    const s = summary(p, ctx.now(), (r) => estimates[r.noteId], (i) => i.ref.noteId === 'gone')
+    const row = (n: string) => s.items.find((x) => x.item.ref.noteId === n)!
+    expect(row('a')).toMatchObject({ estimate: 20, today: 25, prior: 0, over: true })
+    expect(row('b')).toMatchObject({ estimate: 30, today: 10, over: false })
+    // A running session counts up to now; without an estimate it is never over.
+    expect(row('c')).toMatchObject({ estimate: undefined, today: 5, over: false })
+    // Earlier days' time counts toward the estimate, but stays apart from today's.
+    expect(row('d')).toMatchObject({ estimate: 45, today: 0, prior: 50, over: true })
+    expect(row('gone').today).toBe(5)
+    expect(s).toMatchObject({
+      total: 4, // the deleted note is left out of done/total, but its time counts
+      done: 1,
+      tracked: 25 + 10 + 5 + 5,
+      prior: 50,
+      planned: 50,
+      estimated: 95,
+      trackedAgainstEstimate: 25 + 10 + 50,
+    })
+  })
+
+  it('sums an empty day to zero', () => {
+    const s = summary(createDay('2026-12-05'), at('2026-12-05', '17:00'), () => undefined)
+    expect(s).toMatchObject({ items: [], total: 0, done: 0, tracked: 0, prior: 0, planned: 0, estimated: 0 })
+  })
+
+  it('sets carry, and closing the day stops the timer once', () => {
+    const { ctx, set } = clock()
+    let p = dayWith(ctx, 'a', 'b')
+    expect(setCarry(p, 'item1', true)).toBe(p)
+    p = setCarry(p, 'item1', false)
+    expect(p.items[0]!.carry).toBe(false)
+    expect(() => setCarry(p, 'nope', true)).toThrow()
+
+    p = startItem(p, 'item2', ctx)
+    set('17:30')
+    const wrapped = wrapDay(p, ctx)
+    expect(runningItem(wrapped)).toBeUndefined()
+    expect(wrapped.wrappedAt).toBe(at('2026-12-05', '17:30'))
+    expect(wrapped.items[1]!.sessions[0]!.end).toBe(at('2026-12-05', '17:30'))
+    set('18:00')
+    expect(wrapDay(wrapped, ctx)).toBe(wrapped)
+    expect(unwrapDay(wrapped).wrappedAt).toBeNull()
+    // Unticked carry is respected the next day.
+    expect(carryOver(wrapped, '2026-12-06', () => true, ctx).items.map((i) => i.ref.noteId)).toEqual(['b'])
   })
 })
 
