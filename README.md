@@ -46,6 +46,120 @@ TODO: @better logging ~1h
   logging`).
 - The note editor has an estimate field as well.
 
+## The todo system: the Day view
+
+A todo is always a note with the TODO label, on some board. Its estimate is
+a field on that note. What happens to it on a day (its block, the time
+tracked on it, whether it was finished and whether it moves on) is kept in
+one small file per date. Todos typed without a board go to the **Todos**
+board, so the backlog, the timer and "done" work the same for every todo.
+
+Press **Alt+D** (or Canvas | Day at the top, or `/today`) to switch views.
+The URL is `#<board>/day`, so a reload keeps you there.
+
+- **Backlog** (left): first today's unplanned todos (carried ones show
+  "from Wed"), then every open TODO on every board, grouped by board, with
+  Todos first. Each row has ▶ start, ✓ done and **+slot**, which plans it in
+  the next free slot from now.
+- **Timeline** (right): 07:00–20:00, growing to fit any block outside that
+  range, with 15-minute snapping and a red line at now. Drag a todo from the
+  backlog onto an hour to plan it. Drag a block to move it, pull its bottom
+  edge to resize it (15 min minimum), and drag it back to the backlog (or
+  press ↩) to unplan it. Resizing a block whose todo has no estimate also
+  sets the estimate. Dragging uses the mouse or touch. **Without a pointer,
+  plan with +slot, or type `@11:00` after a todo in the bar**: there is no
+  keyboard way to move or resize a block yet.
+- **Tablet** (under 900px wide): the backlog is a drawer (☰ Backlog).
+  **Phone** (under 640px): Canvas and Day are tabs, and Day is one agenda
+  column: the running todo, the blocks in time order, the unplanned todos,
+  then the backlog. Plan there with +slot or `@time`.
+
+### Working through the day: the timer
+
+Only one todo runs at a time, across boards and devices. Starting one stops
+the one that was running, so switching between small tasks costs nothing.
+The time spent on a todo is the sum of its sessions. The **now pill** at the
+top (in both views) shows the running todo with its elapsed time, ■ stop and
+✓ done, or "next X ▶" when nothing runs. ✓ removes the TODO label (wherever
+the note is) and offers **Undo** for 6 seconds. The timer lives in the day
+file, so a reload or a second device (laptop and iPad) shows it still running.
+A timer left running at midnight carries on into the new day if the app is
+open. If the app is closed, it stops at midnight and a notice tells you so.
+
+### Commands
+
+Type these in the bar. A `/word` that isn't a command stays plain text, so
+`/etc/hosts` is still a note.
+
+| Command | Does |
+| --- | --- |
+| `/now [text]` | start the todo that matches the text: today's first, then the backlog, which also adds it to today. Without text: start the next one |
+| `/stop` | stop the timer |
+| `/next` | stop, then start the next todo |
+| `/done` | finish the running todo, then start the next |
+| `/today` | open the Day view |
+| `/wrap` | open the end-of-day review |
+
+The **next** todo is the earliest block that hasn't ended and isn't done.
+If there is none, it is the first unplanned todo of today.
+
+### Block-end reminder
+
+When the running todo's block ends, a notice appears at the top: "'Review PR'
+block ended · 25m of ~20m". Its buttons are **+15m** (makes the block longer,
+and the reminder comes back at the new end), **✓ Done**, **Next ▸** and
+**Dismiss** (or Esc). While the notice is up, the tab title starts with ⏰.
+The notice only appears when the end passes while the app is open, so a
+reload later doesn't bring an old reminder back.
+
+Where the browser allows it (HTTPS or `localhost`), the 🔔 button in the Day
+header turns on OS notifications for when the tab is hidden. It asks for
+permission once. Over the LAN (`npm run start:lan`, plain HTTP) browsers
+don't allow notifications, so on the iPad the button is hidden and the
+in-app notice is the reminder.
+
+### End-of-day review
+
+`/wrap`, or **Review** in the Day header, shows the review in place of the
+timeline (**← Plan** or Esc goes back):
+
+- the day in numbers: done of total, time tracked, time planned, and the
+  day's estimate against what was tracked on estimated todos
+- each todo, done ones first, with a bar of tracked time against its
+  estimate (a tick marks the estimate, and the bar is red when over). Time
+  from earlier days on a carried todo is shown muted, next to today's. A done
+  todo can be **Reopened**.
+- the unfinished todos, each with a **Carry** toggle. Ticked ones move to
+  the next day, unplanned. Unticked ones stay in the backlog as ordinary open
+  TODOs.
+- **Close the day**, which stops the timer and marks the day closed. It can
+  be opened again.
+
+‹ › go to earlier days that have a file. Those are read-only.
+
+### Carry-over
+
+The next day's file is made the first time the app needs it. Its source is
+the most recent earlier day file, so skipped days are fine. A todo is
+carried when it isn't done, Carry is ticked, and its note still exists with
+the TODO label. It arrives unplanned, keeps its estimate, and brings its
+tracked time along as "earlier days".
+
+### Notes and limits
+
+- Done means the TODO label is gone, however it was removed (✓, `/done`,
+  the overview or the note editor). Putting the label back reopens the todo.
+- A todo whose note (or board) was deleted stays on its day, struck
+  through with "note deleted" and a Remove button. Its time still counts,
+  and it is never carried.
+- In the Day view, typing the exact text of a note that already exists on
+  Todos (a todo you finished earlier, say) reuses that note and makes it a
+  todo again rather than adding a duplicate. This is intended.
+- Each day is stored as `data/days/<YYYY-MM-DD>.json`, and the Todos board as
+  `data/boards/todos.json`.
+- Later: recurring todos, a week view, priorities and a daily journal note
+  (the review has a slot for it). Calendar import is out of scope.
+
 ## Run it
 
 Needs Node 22.18 or newer (the API runs TypeScript through Node's built-in type stripping).
@@ -94,7 +208,7 @@ rename and delete one. The open board's id is in the URL (`#<id>`), so a link
 or a reload opens the same board.
 
 ```sh
-npm test         # Vitest: domain, parser, layout, storage, API, store
+npm test         # Vitest: domain, parser, layout, storage, API, stores, reminders
 npm run typecheck
 ```
 
@@ -107,8 +221,11 @@ npm run typecheck
 | `Tab` | empty bar | go to the notes |
 | `↵` / `⌫` | note | edit / delete (asks again when relations go too) |
 | `/` `Esc` | anywhere | back to the bar |
-| `Alt+L` | anywhere | open questions and TODOs |
-| `Alt+G` | anywhere | sketch pad |
+| `Alt+L` | canvas | open questions and TODOs |
+| `Alt+G` | canvas | sketch pad |
+| `Alt+D` | anywhere | switch between Canvas and Day |
+| `Esc` | Day view | dismiss the block-end reminder, then close the review |
+| `/now` `/stop` `/next` `/done` `/today` `/wrap` | bar | the todo commands (see above) |
 
 Drag to pan, scroll to zoom.
 
