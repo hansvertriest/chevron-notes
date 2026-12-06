@@ -1,4 +1,17 @@
-import { noteById, setNoteEstimate, setNoteLabels, type Board, type BoardId, type Label, type TodoRef } from '../../domain'
+import {
+  applyChain,
+  noteById,
+  setNoteEstimate,
+  setNoteLabels,
+  systemContext,
+  type Board,
+  type BoardId,
+  type ChainPlan,
+  type ChainResult,
+  type Context,
+  type Label,
+  type TodoRef,
+} from '../../domain'
 import { BoardNotFoundError, type BoardRepository } from '../../storage'
 import type { BoardStore } from './boardStore'
 
@@ -11,9 +24,10 @@ import type { BoardStore } from './boardStore'
  */
 
 /** The part of the board store this needs. */
-export type OpenBoard = Pick<BoardStore, 'board' | 'loadState' | 'setNoteLabels' | 'setNoteEstimate'>
+export type OpenBoard = Pick<BoardStore, 'board' | 'loadState' | 'setNoteLabels' | 'setNoteEstimate'> &
+  Partial<Pick<BoardStore, 'addChain'>>
 
-export function createTodoActions(boards: OpenBoard, repo: BoardRepository) {
+export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx: Context = systemContext) {
   let queue: Promise<unknown> = Promise.resolve()
 
   const isOpen = (boardId: BoardId) => boards.loadState.value === 'ready' && boards.board.value.id === boardId
@@ -82,6 +96,35 @@ export function createTodoActions(boards: OpenBoard, repo: BoardRepository) {
         if (e instanceof BoardNotFoundError) return null
         throw e
       }
+    },
+
+    /**
+     * Adds a chain to any board. `plan` gets the board as it is right then (so
+     * notes are matched against its current text). A board that doesn't exist
+     * is made by `create`, or else it is an error. Returns the board after the
+     * change.
+     */
+    async addChainTo(
+      boardId: BoardId,
+      plan: (b: Board) => ChainPlan,
+      create?: () => Board,
+    ): Promise<{ board: Board; result: ChainResult }> {
+      if (isOpen(boardId) && boards.addChain) {
+        const result = boards.addChain(plan(boards.board.value))
+        return { board: result.board, result }
+      }
+      return enqueue(async () => {
+        let board: Board
+        try {
+          board = await repo.load(boardId)
+        } catch (e) {
+          if (!(e instanceof BoardNotFoundError) || !create) throw e
+          board = create()
+        }
+        const result = applyChain(board, plan(board), ctx)
+        await repo.save(result.board)
+        return { board: result.board, result }
+      })
     },
 
     /** Resolves when every queued write to another board has finished. */

@@ -190,6 +190,10 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       change(renameBoard(board.value, name))
     },
     retrySave: save,
+    /** Lists a board that was just saved elsewhere (the Todos board, made from the Day view). */
+    knowBoard(b: Board) {
+      if (!boards.value.some((s) => s.id === b.id)) boards.value = [{ id: b.id, name: b.name, updatedAt: ctx.now() }, ...boards.value]
+    },
     /** Resolves when no save is running. */
     whenSaved: () => saving ?? Promise.resolve(),
 

@@ -59,6 +59,17 @@ export interface BacklogGroup {
 
 export type ItemState = 'open' | 'done' | 'deleted'
 
+/** A todo just typed in the bar, to put on today. */
+export interface TypedTodo {
+  ref: TodoRef
+  text: string
+  boardName: string
+  /** The note's estimate, which a `~30m` has just set. */
+  estimate?: number
+  /** From `@11:00`: plan a block there. */
+  at?: number
+}
+
 const key = (ref: TodoRef) => `${ref.boardId}\u0000${ref.noteId}`
 
 export function createDayStore(
@@ -349,6 +360,52 @@ export function createDayStore(
     estimateOf,
     boardNameOf,
     nowMinute,
+
+    /**
+     * Puts todos typed in the bar on today, and plans a block for each typed
+     * `@time`, as long as its `~estimate` (or the note's, or the default).
+     * Loads today first when needed. Returns why it failed, or null.
+     */
+    async addTyped(todos: TypedTodo[]): Promise<string | null> {
+      if (!todos.length) return null
+      await ensureLoaded()
+      if (!plan.value) return `Today’s plan isn’t loaded${loadError.value ? `: ${loadError.value}` : '.'}`
+      // The index learns about them now, so the backlog and lengths don't wait for a refresh.
+      const live = liveBoard()?.id
+      const fresh = todos.filter((t) => t.ref.boardId !== live)
+      if (fresh.length) {
+        const keys = new Set(fresh.map((t) => key(t.ref)))
+        index.value = [
+          ...index.value.filter((e) => !keys.has(key({ boardId: e.boardId, noteId: e.noteId }))),
+          ...fresh.map((t) => ({
+            boardId: t.ref.boardId,
+            boardName: t.boardName,
+            noteId: t.ref.noteId,
+            text: t.text,
+            ...(t.estimate !== undefined ? { estimate: t.estimate } : {}),
+            createdAt: ctx.now(),
+          })),
+        ]
+      }
+      let failed: string | null = null
+      const p0 = plan.value
+      try {
+        let p = p0
+        for (const t of todos) {
+          const { p: added, item } = withItem(p, t.ref)
+          p = added
+          if (t.at !== undefined) {
+            const minutes = t.estimate ?? estimateOf(t.ref) ?? item.block?.minutes ?? DEFAULT_BLOCK_MINUTES
+            p = planBlock(p, item.id, t.at, minutes)
+          }
+        }
+        if (p !== p0) change(p)
+      } catch (e) {
+        if (!(e instanceof DomainError)) throw e
+        failed = e.message
+      }
+      return failed
+    },
 
     /** Puts a todo on today, unplanned. */
     addToday(ref: TodoRef) {
