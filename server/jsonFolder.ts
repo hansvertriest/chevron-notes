@@ -79,6 +79,11 @@ export class JsonFolder {
     return this.file(id).write(json)
   }
 
+  /** Writes a new document; false (and nothing written) when it already exists. */
+  create(id: string, json: string): Promise<boolean> {
+    return this.file(id).create(json)
+  }
+
   /** True when there was a document to delete. */
   async remove(id: string): Promise<boolean> {
     const f = this.file(id)

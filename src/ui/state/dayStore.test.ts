@@ -14,7 +14,7 @@ import {
 } from '../../domain'
 import { createBoardStore } from './boardStore'
 import { createDayStore } from './dayStore'
-import { FakeBoardRepo, FakeDayRepo } from './fakeRepos'
+import { FakeBoardRepo, FakeDayRepo, gate } from './fakeRepos'
 import { createTodoActions } from './todoActions'
 
 /** A context whose clock reads a local time, so tests pass in any time zone. */
@@ -250,5 +250,54 @@ describe('dayStore', () => {
     await day.refresh()
     expect(day.plan.value?.date).toBe('2026-12-06')
     expect(day.plan.value?.items.map((i) => i.carriedFrom)).toEqual(['2026-12-05', '2026-12-05'])
+  })
+
+  it('keeps a change whose save was still running when a refresh started', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await day.load()
+    await day.whenSaved()
+
+    const save = gate()
+    dayRepo.saveGate = save.promise
+    day.addToday(refs[0]!)
+    dayRepo.saveGate = null
+    // The refresh reads the day before the save lands, and gets its answer after.
+    const load = gate()
+    dayRepo.loadGate = load.promise
+    const refreshing = day.refresh()
+    dayRepo.loadGate = null
+    save.open()
+    await day.whenSaved()
+    load.open()
+    await refreshing
+    expect(texts(day.plan.value)).toEqual(['a'])
+    expect(texts(dayRepo.days.get('2026-12-05'))).toEqual(['a'])
+  })
+
+  it('takes the other device’s day when both start the same day at once', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { dayRepo, boardRepo, day: first } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    const otherBoards = createBoardStore(boardRepo, ctx)
+    const second = createDayStore(dayRepo, otherBoards, createTodoActions(otherBoards, boardRepo), ctx)
+
+    // The second device finds no day, but only hears so late.
+    const load = gate()
+    dayRepo.loadGate = load.promise
+    const secondLoading = second.load()
+    dayRepo.loadGate = null
+    // Meanwhile the first creates today and puts a todo on it.
+    await first.load()
+    first.addToday(refs[0]!)
+    await first.whenSaved()
+    load.open()
+    await secondLoading
+    await second.whenSaved()
+
+    expect(texts(dayRepo.days.get('2026-12-05'))).toEqual(['a'])
+    expect(texts(second.plan.value)).toEqual(['a'])
+    expect(second.saveState.value).toBe('saved')
   })
 })

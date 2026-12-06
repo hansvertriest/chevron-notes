@@ -1,6 +1,6 @@
 import type { DayPlan, LocalDate } from '../domain'
 import { RepositoryError } from './BoardRepository'
-import type { DayRepository, TodoIndexEntry } from './DayRepository'
+import { DayExistsError, type DayRepository, type SaveDayOptions, type TodoIndexEntry } from './DayRepository'
 import { apiRequest } from './http'
 import { parseDay, parseDayList, parseTodoIndex } from './serialize'
 
@@ -24,12 +24,13 @@ export class HttpDayRepository implements DayRepository {
     return parseDay(await res.json())
   }
 
-  async saveDay(plan: DayPlan): Promise<void> {
-    const res = await this.request(dayPath(plan.date), {
+  async saveDay(plan: DayPlan, options?: SaveDayOptions): Promise<void> {
+    const res = await this.request(dayPath(plan.date) + (options?.create ? '?create=1' : ''), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(plan),
     })
+    if (res.status === 409 && options?.create) throw new DayExistsError(plan.date)
     if (!res.ok) throw new RepositoryError(`Saving the day failed (${res.status}).`)
   }
 

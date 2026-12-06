@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addItem, applyChain, createBoard, createDay, startItem } from '../src/domain'
 import { testContext } from '../src/domain/testing'
-import { BoardNotFoundError, HttpBoardRepository, HttpDayRepository } from '../src/storage'
+import { BoardNotFoundError, DayExistsError, HttpBoardRepository, HttpDayRepository } from '../src/storage'
 import { createApi } from './app.ts'
 import { BOARD_ID, DAY_ID, JsonFolder } from './jsonFolder.ts'
 
@@ -105,6 +105,22 @@ describe('days API', () => {
     await repo.saveDay(plan)
     expect(await repo.loadDay('2026-12-05')).toEqual(plan)
     expect(await repo.listDays()).toEqual(['2026-12-05'])
+  })
+
+  it('creates a day only when it has none yet, with ?create=1', async () => {
+    const create = (body: unknown) => fetch(`${base}/days/2026-12-05?create=1`, { method: 'PUT', body: json(body) })
+    const first = { ...createDay('2026-12-05'), wrappedAt: '2026-12-05T17:30:00.000Z' }
+    expect((await create(first)).status).toBe(204)
+    expect((await create(createDay('2026-12-05'))).status).toBe(409)
+    expect(await (await fetch(`${base}/days/2026-12-05`)).json()).toEqual(first)
+
+    // Through the repository: the second create is a DayExistsError, a plain save still replaces.
+    const repo = new HttpDayRepository(base)
+    await expect(repo.saveDay(createDay('2026-12-05'), { create: true })).rejects.toBeInstanceOf(DayExistsError)
+    await repo.saveDay(createDay('2026-12-05'))
+    expect(await repo.loadDay('2026-12-05')).toEqual(createDay('2026-12-05'))
+    await repo.saveDay(createDay('2026-12-06'), { create: true })
+    expect(await repo.listDays()).toEqual(['2026-12-06', '2026-12-05'])
   })
 
   it('refuses bad dates, mismatched dates and bodies that are not a day', async () => {

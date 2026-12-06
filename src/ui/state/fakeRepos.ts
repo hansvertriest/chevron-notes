@@ -1,22 +1,43 @@
 import type { Board, BoardId, DayPlan, LocalDate } from '../../domain'
-import { BoardNotFoundError, type BoardRepository, type DayRepository, type TodoIndexEntry } from '../../storage'
+import {
+  BoardNotFoundError,
+  DayExistsError,
+  type BoardRepository,
+  type DayRepository,
+  type SaveDayOptions,
+  type TodoIndexEntry,
+} from '../../storage'
 
 /** In-memory repositories for the store tests. */
+
+/** A promise you resolve by hand, to hold a fake request until a test lets it go. */
+export function gate(): { promise: Promise<void>; open(): void } {
+  let open!: () => void
+  const promise = new Promise<void>((r) => (open = r))
+  return { promise, open }
+}
 
 export class FakeBoardRepo implements BoardRepository {
   stored = new Map<BoardId, Board>()
   saves = 0
+  /** While set, a load returns what was stored when it was called, but only once this resolves. */
+  loadGate: Promise<void> | null = null
+  /** While set, a save is stored only once this resolves. */
+  saveGate: Promise<void> | null = null
   async list() {
     return [...this.stored.values()].reverse().map((b) => ({ id: b.id, name: b.name, updatedAt: '' }))
   }
   async load(id: BoardId) {
     const b = this.stored.get(id)
+    const held = this.loadGate
+    if (held) await held
     if (!b) throw new BoardNotFoundError('gone')
     return b
   }
   async save(b: Board) {
     this.saves++
-    await Promise.resolve()
+    const held = this.saveGate
+    await (held ?? Promise.resolve())
     this.stored.delete(b.id)
     this.stored.set(b.id, b)
   }
@@ -30,16 +51,25 @@ export class FakeDayRepo implements DayRepository {
   days = new Map<LocalDate, DayPlan>()
   saves: DayPlan[] = []
   failSaves = false
+  /** While set, a load returns the day as it was when it was called, but only once this resolves. */
+  loadGate: Promise<void> | null = null
+  /** While set, a save is stored only once this resolves. */
+  saveGate: Promise<void> | null = null
   constructor(private readonly boards: FakeBoardRepo) {}
   async listDays() {
     return [...this.days.keys()].sort().reverse()
   }
   async loadDay(date: LocalDate) {
-    return this.days.get(date) ?? null
+    const day = this.days.get(date) ?? null
+    const held = this.loadGate
+    if (held) await held
+    return day
   }
-  async saveDay(plan: DayPlan) {
-    await Promise.resolve()
+  async saveDay(plan: DayPlan, options?: SaveDayOptions) {
+    const held = this.saveGate
+    await (held ?? Promise.resolve())
     if (this.failSaves) throw new Error('disk full')
+    if (options?.create && this.days.has(plan.date)) throw new DayExistsError(plan.date)
     this.saves.push(plan)
     this.days.set(plan.date, plan)
   }

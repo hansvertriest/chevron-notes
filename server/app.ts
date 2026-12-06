@@ -15,6 +15,8 @@ import type { JsonFolder } from './jsonFolder.ts'
  *   GET    /api/days        → 200 ['YYYY-MM-DD', …], newest first
  *   GET    /api/days/:date  → 200 day JSON, or 404
  *   PUT    /api/days/:date  → 204 after the day is written (its `date` must match)
+ *   PUT    /api/days/:date?create=1
+ *                           → the same, but 409 (and nothing written) when that day exists
  *
  * Every response carries `X-Chevron-Api`, so the app can tell this API's
  * answers from a dev proxy's error page when the API isn't running.
@@ -70,7 +72,7 @@ async function handle({ boards, days }: Folders, req: IncomingMessage, res: Serv
   if (day) {
     const date = decode(day[1]!)
     if (date === null || !days.isId(date) || !isRealDate(date)) return send(res, 400, { error: 'Bad date, expected YYYY-MM-DD' })
-    return document(days, date, 'date', 'day', req, res, false)
+    return document(days, date, 'date', 'day', req, res, false, url.searchParams.get('create') === '1')
   }
 
   send(res, 404, { error: 'Not found' })
@@ -85,6 +87,7 @@ async function document(
   req: IncomingMessage,
   res: ServerResponse,
   deletable: boolean,
+  createOnly = false,
 ) {
   if (req.method === 'GET') {
     const json = await folder.read(id)
@@ -104,7 +107,10 @@ async function document(
     }
     if (!isObject(data) || typeof data.schemaVersion !== 'number') return send(res, 400, { error: `Not a ${what}` })
     if (data[key] !== id) return send(res, 400, { error: `${capitalize(what)} ${key} does not match the URL` })
-    await folder.write(id, JSON.stringify(data, null, 2) + '\n')
+    const json = JSON.stringify(data, null, 2) + '\n'
+    if (createOnly) {
+      if (!(await folder.create(id, json))) return send(res, 409, { error: `That ${what} already exists` })
+    } else await folder.write(id, json)
     res.writeHead(204)
     return res.end()
   }

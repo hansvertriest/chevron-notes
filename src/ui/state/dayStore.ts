@@ -26,7 +26,7 @@ import {
   type PlanItem,
   type TodoRef,
 } from '../../domain'
-import { RepositoryUnavailableError, type DayRepository, type TodoIndexEntry } from '../../storage'
+import { DayExistsError, RepositoryUnavailableError, type DayRepository, type TodoIndexEntry } from '../../storage'
 import type { LoadState, SaveState } from './boardStore'
 import type { OpenBoard, TodoActions } from './todoActions'
 
@@ -91,6 +91,8 @@ export function createDayStore(
 
   let saving: Promise<void> | null = null
   let dirty = false
+  /** The plan was made here and isn't stored yet: its first save may only create the file. */
+  let creating = false
   /** Counts local changes, so a refetch that raced one is dropped. */
   let version = 0
   let loading: Promise<void> | null = null
@@ -176,11 +178,15 @@ export function createDayStore(
         const date = today()
         const [day, todos] = await Promise.all([repo.loadDay(date), repo.todos()])
         index.value = todos
-        const created = !day
         plan.value = day ?? (await createToday(date))
         version++
+        if (!day) {
+          // Stored before anything can change it, so a day another device
+          // started meanwhile is taken instead of overwritten.
+          creating = true
+          await save()
+        }
         loadState.value = 'ready'
-        if (created) void save()
         await reconcileAll()
       } catch (e) {
         failLoad(e)
@@ -204,12 +210,16 @@ export function createDayStore(
   async function refresh(): Promise<void> {
     if (loading) return loading
     if (loadState.value !== 'ready' || !plan.value || plan.value.date !== today()) return load()
+    // A plan read while a local change is unsaved may not have it yet, even
+    // when that save lands before the answer does; so only a refresh that
+    // started with everything saved, and saw no change since, is taken.
     const before = version
+    const unsaved = () => dirty || saving !== null || saveState.value === 'failed'
+    const startedUnsaved = unsaved()
     try {
       const [day, todos] = await Promise.all([repo.loadDay(plan.value.date), repo.todos()])
       index.value = todos
-      const unsaved = dirty || saving || saveState.value === 'failed'
-      if (day && version === before && !unsaved) plan.value = day
+      if (day && version === before && !startedUnsaved && !unsaved()) plan.value = day
     } catch {
       // A refresh that fails changes nothing; the next one may work.
       return
@@ -290,9 +300,13 @@ export function createDayStore(
         if (!snapshot) break
         saveState.value = 'saving'
         try {
-          await repo.saveDay(snapshot)
+          if (creating) {
+            await repo.saveDay(snapshot, { create: true })
+            creating = false
+          } else await repo.saveDay(snapshot)
           saveError.value = null
         } catch (e) {
+          if (e instanceof DayExistsError && (await adoptExisting(snapshot.date))) continue
           saveState.value = 'failed'
           saveError.value = e instanceof Error ? e.message : String(e)
           dirty = false
@@ -304,6 +318,31 @@ export function createDayStore(
       saving = null
     })()
     return saving
+  }
+
+  /**
+   * Another device created the day first: shows its plan instead of ours.
+   * False when it can't be read, so the save fails and can be retried.
+   */
+  async function adoptExisting(date: LocalDate): Promise<boolean> {
+    creating = false
+    let existing: DayPlan | null
+    try {
+      existing = await repo.loadDay(date)
+    } catch {
+      creating = true
+      return false
+    }
+    if (!existing) {
+      // Gone again: ours is stored after all.
+      dirty = true
+      return true
+    }
+    if (plan.value?.date === date) {
+      plan.value = existing
+      version++
+    }
+    return true
   }
 
   function change(next: DayPlan) {
