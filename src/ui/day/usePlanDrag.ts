@@ -1,4 +1,4 @@
-import { inject, onBeforeUnmount, reactive, type InjectionKey } from 'vue'
+import { inject, onBeforeUnmount, onMounted, reactive, type InjectionKey, type Ref } from 'vue'
 import type { TodoRef } from '../../domain'
 import { dropStart, resizeLength, SNAP_HALF, type TimeRange } from './dragPlan'
 
@@ -82,7 +82,11 @@ export function createPlanDrag(onDrop: (payload: DragPayload, target: NonNullabl
     frame = requestAnimationFrame(autoScroll)
   }
 
-  /** Stops the page from scrolling under a running touch drag. */
+  /**
+   * Stops the page from scrolling under a running touch drag. iPad Safari
+   * decides whether a touch may scroll when it starts, so this is registered
+   * (not passive) on the view once, at mount, not when a drag begins.
+   */
   const noScroll = (e: TouchEvent) => {
     if (state.payload) e.preventDefault()
   }
@@ -146,7 +150,6 @@ export function createPlanDrag(onDrop: (payload: DragPayload, target: NonNullabl
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', end)
-    window.removeEventListener('touchmove', noScroll)
     window.removeEventListener('keydown', onKey)
   }
 
@@ -163,7 +166,6 @@ export function createPlanDrag(onDrop: (payload: DragPayload, target: NonNullabl
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', end)
-    window.addEventListener('touchmove', noScroll, { passive: false })
     window.addEventListener('keydown', onKey)
     if (immediate) {
       e.preventDefault()
@@ -177,6 +179,7 @@ export function createPlanDrag(onDrop: (payload: DragPayload, target: NonNullabl
     state,
     begin,
     cancel: end,
+    noScroll,
     setTimeline(zone: TimelineZone | null) {
       timeline = zone
     },
@@ -199,7 +202,18 @@ export function usePlanDrag(): PlanDrag {
   return drag
 }
 
-/** Ends a drag left running when the view goes away. */
-export function useDragCleanup(drag: PlanDrag) {
-  onBeforeUnmount(drag.cancel)
+/**
+ * Hooks the drag up to the view's root element: its touchmove guard is
+ * registered once at mount, and a drag left running ends when the view goes.
+ */
+export function useDragHost(drag: PlanDrag, root: Readonly<Ref<HTMLElement | null>>) {
+  let el: HTMLElement | null = null
+  onMounted(() => {
+    el = root.value
+    el?.addEventListener('touchmove', drag.noScroll, { passive: false })
+  })
+  onBeforeUnmount(() => {
+    el?.removeEventListener('touchmove', drag.noScroll)
+    drag.cancel()
+  })
 }

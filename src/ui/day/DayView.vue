@@ -8,7 +8,7 @@ import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
 import { dayTitle } from './dates'
 import Timeline from './Timeline.vue'
-import { createPlanDrag, PLAN_DRAG, useDragCleanup, type DragPayload, type DropTarget } from './usePlanDrag'
+import { createPlanDrag, PLAN_DRAG, useDragHost, type DragPayload, type DropTarget } from './usePlanDrag'
 
 /**
  * The Day view: the backlog on the left and today's timeline on the right.
@@ -37,9 +37,10 @@ function onDrop(p: DragPayload, t: NonNullable<DropTarget>) {
   else day.resize(p.itemId, t.minutes)
 }
 
+const root = ref<HTMLElement | null>(null)
 const drag = createPlanDrag(onDrop)
 provide(PLAN_DRAG, drag)
-useDragCleanup(drag)
+useDragHost(drag, root)
 
 /** The card under the finger or mouse while it isn't over the timeline. */
 const ghost = computed(() => {
@@ -73,7 +74,7 @@ watch(day.notice, (n) => {
 </script>
 
 <template>
-  <section class="day" :class="{ dragging: !!drag.state.payload }">
+  <section ref="root" class="day" :class="{ dragging: !!drag.state.payload }">
     <header class="top" :class="{ phone }">
       <button
         v-if="tablet && !phone"
