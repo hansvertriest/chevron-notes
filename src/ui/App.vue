@@ -259,8 +259,10 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="app">
+    <!-- Hidden under the Day view: inert, so Tab can't reach its notes. -->
     <BoardCanvas
       ref="canvas"
+      :inert="view === 'day'"
       :board="board"
       :positions="shown"
       :sizes="sizes"
