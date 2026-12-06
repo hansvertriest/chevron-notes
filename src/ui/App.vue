@@ -17,7 +17,6 @@ import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
 import ViewSwitch, { type View } from './chrome/ViewSwitch.vue'
 import DayView from './day/DayView.vue'
-import Review from './day/Review.vue'
 import Sketch from './chrome/Sketch.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
@@ -103,6 +102,7 @@ async function onHashChange() {
 function switchView(v: View) {
   if (view.value === v) return
   view.value = v
+  reviewOpen.value = false
   editing.value = null
   corner.value = null
 }
@@ -246,6 +246,11 @@ function onGlobalKey(e: KeyboardEvent) {
     e.preventDefault()
     return switchView(view.value === 'day' ? 'canvas' : 'day')
   }
+  if (e.key === 'Escape' && view.value === 'day' && reviewOpen.value && !(e.target as HTMLElement).closest('input, textarea, select')) {
+    e.preventDefault()
+    reviewOpen.value = false
+    return
+  }
   const panel = e.altKey && view.value === 'canvas' ? CORNER_KEYS[e.code] : undefined
   if (panel) {
     e.preventDefault()
@@ -331,8 +336,7 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <DayView v-if="view === 'day'" @show="showTodo" />
-    <Review v-if="view === 'day' && reviewOpen" :now="clock" @close="reviewOpen = false" @show="showTodo" />
+    <DayView v-if="view === 'day'" :review="reviewOpen" @review="reviewOpen = $event" @show="showTodo" />
     <ViewSwitch :view="view" @switch="switchView" />
     <NowPill :in-header="view === 'day'" @show="showTodo" />
     <DayNotices />

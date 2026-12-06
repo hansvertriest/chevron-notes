@@ -7,16 +7,19 @@ import { useMediaQuery } from '../viewport'
 import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
 import { dayTitle } from './dates'
+import Review from './Review.vue'
 import Timeline from './Timeline.vue'
 import { createPlanDrag, PLAN_DRAG, useDragHost, type DragPayload, type DropTarget } from './usePlanDrag'
 
 /**
  * The Day view: the backlog on the left and today's timeline on the right.
  * Under 900px wide the backlog is a drawer over the timeline; under 640px
- * the view is a single agenda column instead.
+ * the view is a single agenda column instead. The end-of-day review
+ * (`/wrap` or Review) takes the place of the timeline and the backlog.
  */
 
-const emit = defineEmits<{ show: [ref: TodoRef] }>()
+defineProps<{ review: boolean }>()
+const emit = defineEmits<{ show: [ref: TodoRef]; review: [open: boolean] }>()
 
 const day = useDayStore()
 const now = useClock()
@@ -104,6 +107,16 @@ const summary = computed(() => {
         <b>{{ title }}</b>
         <span v-if="!phone" class="sum">{{ summary }}</span>
       </div>
+      <button
+        class="btn review-toggle"
+        type="button"
+        :class="{ on: review }"
+        :aria-pressed="review"
+        title="End-of-day review (/wrap). Esc goes back to the plan."
+        @click="emit('review', !review)"
+      >
+        {{ review ? '← Plan' : 'Review' }}
+      </button>
       <span class="sp"></span>
       <span v-if="day.saveState.value === 'failed'" class="bad">
         Not saved
@@ -119,6 +132,7 @@ const summary = computed(() => {
       <button class="btn" type="button" @click="day.load">Try again</button>
     </div>
 
+    <Review v-else-if="review" :now="now" @close="emit('review', false)" @show="emit('show', $event)" />
     <Agenda v-else-if="phone" :now="now" @show="emit('show', $event)" />
     <div v-else class="body" :class="{ tablet, open: drawerOpen }">
       <Backlog v-show="!tablet || drawerOpen" class="side" :now="now" :class="{ away: drawerAway }" @show="emit('show', $event)" />
@@ -166,8 +180,8 @@ const summary = computed(() => {
   align-items: baseline;
   gap: 10px;
   min-width: 0;
-  /* Leaves the middle to the view switch. */
-  max-width: calc(50% - 80px);
+  /* Leaves the middle to the view switch, and room for the Review button. */
+  max-width: calc(50% - 170px);
 }
 .title b {
   font-size: 14px;
@@ -195,7 +209,11 @@ const summary = computed(() => {
   padding: 1px 7px;
   font-size: 11px;
 }
-.drawer-toggle.on {
+.review-toggle {
+  min-height: 30px;
+}
+.drawer-toggle.on,
+.review-toggle.on {
   border-color: var(--accent);
   color: var(--accent);
 }
