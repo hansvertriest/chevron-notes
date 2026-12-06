@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyChain, createBoard, PLAIN_TYPE_ID, type Board } from '../domain'
 import { testContext } from '../domain/testing'
 import { applyPick, completionContext, relationInsert, relationOptions } from './completion'
-import { parseChain, parseEstimate, type NodeSegment } from './parse'
+import { parseChain, parseEstimate, readEstimateField, type NodeSegment } from './parse'
 import { resolveChain } from './resolve'
 
 function boardWith(...texts: string[]): Board {
@@ -282,6 +282,19 @@ describe('plan tokens on TODO: nodes', () => {
     expect(plan('TODO: x ~25h').plan?.error).toMatch(/24h at most/)
     expect(plan('TODO: x ~5m ~10m').plan?.error).toMatch(/one estimate/)
     expect(plan('TODO: x @9:00 @10:00').plan?.error).toMatch(/one start time/)
+  })
+})
+
+describe('the note editor’s estimate field', () => {
+  it('reads an estimate with the bar’s limits', () => {
+    expect(readEstimateField('')).toBeUndefined()
+    expect(readEstimateField('  ')).toBeUndefined()
+    expect(readEstimateField('1h30')).toBe(90)
+    expect(readEstimateField(' ~45m ')).toBe(45)
+    expect(readEstimateField('24h')).toBe(1440)
+    expect(readEstimateField('25h')).toBe('An estimate fits in a day: 24h at most.')
+    expect(readEstimateField('0m')).toBe('An estimate is at least a minute.')
+    expect(readEstimateField('soon')).toMatch(/not an estimate/)
   })
 })
 

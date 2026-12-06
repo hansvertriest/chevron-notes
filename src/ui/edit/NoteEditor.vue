@@ -8,13 +8,16 @@ import {
   noteById,
   relationsOf,
   relationTypeById,
+  setNoteEstimate,
+  setNoteLabels,
   splitLabels,
+  updateNoteText,
   type Label,
   type NoteId,
   type RelationId,
 } from '../../domain'
 import type { Point } from '../../layout'
-import { parseEstimate } from '../../parser'
+import { readEstimateField } from '../../parser'
 import { LABEL_TEXT } from '../labels'
 import { useBoardStore } from '../state/boardStore'
 import { hasFinePointer } from '../viewport'
@@ -59,32 +62,34 @@ const armed = ref(false)
 const textInput = ref<HTMLInputElement>()
 const deleteButton = ref<HTMLButtonElement>()
 
-/** The estimate field in minutes: undefined when empty, null when it can't be read. */
-function readEstimate(): number | undefined | null {
-  const raw = estimate.value.trim().replace(/^~/, '')
-  if (!raw) return undefined
-  const m = parseEstimate(raw)
-  return m !== null && m > 0 ? m : null
-}
-
+/**
+ * Checks the text, labels and estimate together before anything is written,
+ * so a bad text doesn't leave a changed estimate behind.
+ */
 function save() {
-  const minutes = readEstimate()
-  if (minutes === null) {
-    error.value = `“${estimate.value.trim()}” is not an estimate: try 30m, 1h or 1h30.`
+  const minutes = readEstimateField(estimate.value)
+  if (typeof minutes === 'string') {
+    error.value = minutes
     return
   }
+  // Same rules as the bar: TODO: and a trailing ? add their label and aren't kept in the text.
+  const split = splitLabels(text.value)
+  const next = LABELS.filter((l) => labels.value.includes(l) || split.labels.includes(l))
+  const editText = split.text !== note.value?.text || next.join() !== (note.value?.labels ?? []).join()
+  const editEstimate = minutes !== note.value?.estimate
   try {
-    if (minutes !== note.value?.estimate) store.setNoteEstimate(props.noteId, minutes)
-    // Same rules as the bar: TODO: and a trailing ? add their label and aren't kept in the text.
-    const split = splitLabels(text.value)
-    const next = LABELS.filter((l) => labels.value.includes(l) || split.labels.includes(l))
-    if (split.text !== note.value?.text || next.join() !== (note.value?.labels ?? []).join())
-      store.editNote(props.noteId, split.text, next)
-    emit('close', false)
+    // A dry run on the board as it is: throws on anything the store would refuse.
+    let b = store.board.value
+    if (editText) b = setNoteLabels(updateNoteText(b, props.noteId, split.text), props.noteId, next)
+    if (editEstimate) setNoteEstimate(b, props.noteId, minutes)
   } catch (e) {
     if (!(e instanceof DomainError)) throw e
     error.value = e.message
+    return
   }
+  if (editText) store.editNote(props.noteId, split.text, next)
+  if (editEstimate) store.setNoteEstimate(props.noteId, minutes)
+  emit('close', false)
 }
 
 /** Deleting a note with relations takes a second press. */

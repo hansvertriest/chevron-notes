@@ -79,6 +79,20 @@ export function parseEstimate(token: string): number | null {
   return minutes < 60 ? Number(m[3]) * 60 + minutes : null
 }
 
+/**
+ * The note editor's estimate field, with the bar's limits: minutes,
+ * undefined when empty, or why it can't be read. A leading `~` is allowed.
+ */
+export function readEstimateField(field: string): number | undefined | string {
+  const raw = field.trim().replace(/^~/, '')
+  if (!raw) return undefined
+  const minutes = parseEstimate(raw)
+  if (minutes === null) return `“${field.trim()}” is not an estimate: try 30m, 1h or 1h30.`
+  if (minutes < 1) return 'An estimate is at least a minute.'
+  if (minutes > DAY_MINUTES) return 'An estimate fits in a day: 24h at most.'
+  return minutes
+}
+
 /** `11:00` or `9.30` as minutes after 00:00; an error message when it is not a time on a clock. */
 export function parseClock(token: string): number | string {
   const m = /^(\d{1,2})[:.](\d{2})$/.exec(token)
