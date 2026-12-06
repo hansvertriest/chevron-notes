@@ -215,6 +215,12 @@ const summary = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Tablet: the Backlog button sits left of the title too, so the title gives up its width. */
+@media (min-width: 640px) and (max-width: 899px) {
+  .title {
+    max-width: calc(50% - 260px);
+  }
+}
 .top.phone {
   padding-left: 10px;
 }
