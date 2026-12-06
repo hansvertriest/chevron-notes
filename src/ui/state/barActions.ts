@@ -10,7 +10,15 @@ import {
   type ChainResult,
   type Context,
 } from '../../domain'
-import { commandQuery, parseChain, resolveChain, type Command, type ResolvedChain, type ResolvedNode } from '../../parser'
+import {
+  commandQuery,
+  parseChain,
+  parseCommand,
+  resolveChain,
+  type Command,
+  type ResolvedChain,
+  type ResolvedNode,
+} from '../../parser'
 import type { BoardStore } from './boardStore'
 import type { DayStore, TypedTodo } from './dayStore'
 import type { TodoActions } from './todoActions'
@@ -25,6 +33,9 @@ import type { TodoActions } from './todoActions'
  *
  * A `TODO:` node joins today when it has a `~estimate` or an `@time`, or when
  * it was typed in the Day view. An `@time` also plans its block.
+ *
+ * In the Day view a chain typed without `TODO:` is a todo anyway: its first
+ * node gets the label (see `dayInput`).
  */
 
 export type BarView = 'canvas' | 'day'
@@ -47,6 +58,24 @@ export interface BarSubmitted {
 export function joinsToday(node: ResolvedNode, view: BarView): boolean {
   if (!node.labels.includes('todo')) return false
   return view === 'day' || node.plan?.estimate !== undefined || node.plan?.at !== undefined
+}
+
+/**
+ * The input as it is resolved, given where it was typed. In the Day view a
+ * chain with no `TODO:` anywhere reads as if its first node had one, so it
+ * lands on Todos and joins today (and `~30m @11:00` work after it). With an
+ * `@` link in the chain only a new first node becomes the todo: one that is
+ * already a note on the board, or an `@reference`, is left as it is.
+ */
+export function dayInput(board: Board, input: string, view: BarView): string {
+  if (view !== 'day' || parseCommand(input)) return input
+  const nodes = parseChain(input).filter((s) => s.kind === 'node')
+  const first = nodes[0]
+  if (!first?.text || first.ref || nodes.some((n) => n.labels.includes('todo'))) return input
+  const typed = `TODO: ${input.trimStart()}`
+  if (!nodes.some((n) => n.ref)) return typed
+  const head = resolveChain(board, typed).parts[0]
+  return head?.kind === 'node' && head.status === 'new' ? typed : input
 }
 
 /** What a bar command did: why it failed, and which screen the app should show. */
@@ -80,6 +109,11 @@ export function createBarActions(
     return todosBoard.value ?? (todosBoard.value = emptyTodos())
   }
 
+  /** The chain as it will be added, resolved against `board`. */
+  function resolve(board: Board, input: string, view: BarView): ResolvedChain {
+    return resolveChain(board, dayInput(board, input, view))
+  }
+
   /** Reads the Todos board for the preview, when the Day view opens. */
   async function loadTodosBoard() {
     try {
@@ -101,7 +135,7 @@ export function createBarActions(
     const { board, result } = await actions.addChainTo(
       t.boardId,
       (b) => {
-        resolved = resolveChain(b, input)
+        resolved = resolve(b, input, view)
         if (resolved.errors[0]) throw new DomainError(resolved.errors[0])
         const unknown = resolved.unknownNames[0]
         if (unknown)
@@ -153,7 +187,7 @@ export function createBarActions(
     return { error: await day.doneAndNext() }
   }
 
-  return { todosBoard, target, boardFor, loadTodosBoard, submit, command }
+  return { todosBoard, target, boardFor, resolve, loadTodosBoard, submit, command }
 }
 
 export type BarActions = ReturnType<typeof createBarActions>

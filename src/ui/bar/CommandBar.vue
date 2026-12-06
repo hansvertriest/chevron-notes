@@ -22,7 +22,6 @@ import {
   parseCommand,
   relationInsert,
   relationOptions,
-  resolveChain,
   type CommandName,
   type RelationOption,
 } from '../../parser'
@@ -67,7 +66,8 @@ const defining = ref<{ name: string; error: string | null } | null>(null)
 /** Where the chain goes: the open board, or in the Day view the Todos board. */
 const target = computed(() => props.actions.target(value.value, props.view))
 const board = computed(() => props.actions.boardFor(target.value))
-const chain = computed(() => resolveChain(board.value, value.value))
+/** In the Day view, text without `TODO:` previews as the todo it will become. */
+const chain = computed(() => props.actions.resolve(board.value, value.value, props.view))
 /** A known `/word` at the start: a command, not a note. */
 const command = computed(() => parseCommand(value.value))
 const context = computed(() => {

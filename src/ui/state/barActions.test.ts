@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyChain, createBoard, DomainError, TODOS_BOARD_ID, type Context } from '../../domain'
-import { createBarActions } from './barActions'
+import { createBarActions, dayInput } from './barActions'
 import { createBoardStore } from './boardStore'
 import { createDayStore } from './dayStore'
 import { FakeBoardRepo, FakeDayRepo, gate } from './fakeRepos'
@@ -127,6 +127,36 @@ describe('bar actions', () => {
     await boards.whenSaved()
     expect(noteNamed(boards.board.value.notes, 'Call dentist')).toBeDefined()
     expect(noteNamed(boardRepo.stored.get(TODOS_BOARD_ID)?.notes, 'Call dentist')).toBeDefined()
+  })
+
+  it('in the Day view, makes text typed without TODO: a todo on Todos and today', async () => {
+    const { bar, boards, boardRepo, day, work } = await setup()
+    const r = await bar.submit('Call dentist ~5m', 'day')
+    expect(r.target.boardId).toBe(TODOS_BOARD_ID)
+    expect(noteNamed(boardRepo.stored.get(TODOS_BOARD_ID)?.notes, 'Call dentist')).toMatchObject({ labels: ['todo'], estimate: 5 })
+    expect(day.plan.value?.items.map((i) => i.text)).toEqual(['Call dentist'])
+
+    // With an @ link only the first, new node becomes the todo.
+    await bar.submit('Write proposal -> @better logging', 'day')
+    expect(noteNamed(boards.board.value.notes, 'Write proposal')).toMatchObject({ labels: ['todo'] })
+    expect(boards.board.value.notes.find((n) => n.text === 'better logging')?.labels).toBeUndefined()
+    expect(day.plan.value?.items.map((i) => i.text)).toEqual(['Call dentist', 'Write proposal'])
+    expect(boards.board.value.id).toBe(work.id)
+  })
+
+  it('reads Day-view text as a todo only where that is meant', async () => {
+    const { work } = await setup()
+    expect(dayInput(work, 'Call dentist', 'day')).toBe('TODO: Call dentist')
+    expect(dayInput(work, 'why so slow? ~15m', 'day')).toBe('TODO: why so slow? ~15m')
+    expect(dayInput(work, 'Call dentist', 'canvas')).toBe('Call dentist')
+    // Already a todo somewhere, a command, nothing typed, or an @reference first: as typed.
+    expect(dayInput(work, 'a -> TODO: b', 'day')).toBe('a -> TODO: b')
+    expect(dayInput(work, '/now pr', 'day')).toBe('/now pr')
+    expect(dayInput(work, '   ', 'day')).toBe('   ')
+    expect(dayInput(work, '@better logging -> idea', 'day')).toBe('@better logging -> idea')
+    // With an @ link, a first node that is already on the board stays as it is.
+    expect(dayInput(work, 'better logging -> @better', 'day')).toBe('better logging -> @better')
+    expect(dayInput(work, 'idea -> @better', 'day')).toBe('TODO: idea -> @better')
   })
 
   it('refuses a relation the Todos board doesn’t know, and writes nothing', async () => {

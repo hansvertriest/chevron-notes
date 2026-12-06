@@ -41,6 +41,9 @@ TODO: @better logging ~1h
 - In the Day view (Alt+D), every todo typed in the bar is added to today. One
   without an `@` link goes to the **Todos** board (made the first time it is
   needed); one with an `@` link goes to the board last open on the canvas.
+  There `TODO:` is optional: `Call dentist ~5m` is a todo too. With an `@`
+  link only a new first note becomes the todo (`Write proposal -> @better
+  logging`).
 - The note editor has an estimate field as well.
 
 ## Run it
