@@ -21,26 +21,46 @@ import type { BoardStore } from './boardStore'
  * follow. A note on another board is loaded, changed and saved through the
  * repository; those writes run one at a time, so two quick changes to the same
  * board don't overwrite each other.
+ *
+ * The board store and these writes share a board's file, so they take turns:
+ * opening a board waits for the writes to it that are on their way, and a
+ * write to the board that is loading waits for it and goes through the store.
  */
 
 /** The part of the board store this needs. */
 export type OpenBoard = Pick<BoardStore, 'board' | 'loadState' | 'setNoteLabels' | 'setNoteEstimate'> &
-  Partial<Pick<BoardStore, 'addChain'>>
+  Partial<Pick<BoardStore, 'addChain' | 'pendingLoad' | 'holdLoads'>>
 
 export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx: Context = systemContext) {
   let queue: Promise<unknown> = Promise.resolve()
+  /** The last queued write to each board, until it has finished. */
+  const writing = new Map<BoardId, Promise<unknown>>()
 
   const isOpen = (boardId: BoardId) => boards.loadState.value === 'ready' && boards.board.value.id === boardId
 
+  boards.holdLoads?.((boardId) => writing.get(boardId) ?? Promise.resolve())
+
   /** Runs `write` after every write queued before it, failing or not. */
-  function enqueue<T>(write: () => Promise<T>): Promise<T> {
+  function enqueue<T>(write: () => Promise<T>, boardId?: BoardId): Promise<T> {
     const run = queue.then(write, write)
-    queue = run.catch(() => undefined)
+    const settled = run.catch(() => undefined)
+    queue = settled
+    if (boardId !== undefined) {
+      writing.set(boardId, settled)
+      void settled.then(() => {
+        if (writing.get(boardId) === settled) writing.delete(boardId)
+      })
+    }
     return run
   }
 
-  /** Applies `edit` to the note's board, wherever it is. */
+  /**
+   * Applies `edit` to the note's board, wherever it is. Starts right away
+   * (the open board changes before this returns) unless that board is loading.
+   */
   function edit(ref: TodoRef, onOpen: () => void, apply: (b: Board) => Board): Promise<void> {
+    const loading = boards.pendingLoad?.(ref.boardId)
+    if (loading) return loading.then(() => edit(ref, onOpen, apply))
     if (isOpen(ref.boardId)) {
       onOpen()
       return Promise.resolve()
@@ -48,7 +68,7 @@ export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx:
     return enqueue(async () => {
       const board = await repo.load(ref.boardId)
       await repo.save(apply(board))
-    })
+    }, ref.boardId)
   }
 
   function labelsWith(labels: readonly Label[] | undefined, done: boolean): Label[] {
@@ -89,6 +109,8 @@ export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx:
      * when the board no longer exists.
      */
     async readBoard(boardId: BoardId): Promise<Board | null> {
+      const loading = boards.pendingLoad?.(boardId)
+      if (loading) await loading
       if (isOpen(boardId)) return boards.board.value
       try {
         return await enqueue(() => repo.load(boardId))
@@ -109,6 +131,9 @@ export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx:
       plan: (b: Board) => ChainPlan,
       create?: () => Board,
     ): Promise<{ board: Board; result: ChainResult }> {
+      // A board that is loading takes the chain through the store once it shows.
+      const loading = boards.pendingLoad?.(boardId)
+      if (loading) await loading
       if (isOpen(boardId) && boards.addChain) {
         const result = boards.addChain(plan(boards.board.value))
         return { board: result.board, result }
@@ -124,7 +149,7 @@ export function createTodoActions(boards: OpenBoard, repo: BoardRepository, ctx:
         const result = applyChain(board, plan(board), ctx)
         await repo.save(result.board)
         return { board: result.board, result }
-      })
+      }, boardId)
     },
 
     /** Resolves when every queued write to another board has finished. */

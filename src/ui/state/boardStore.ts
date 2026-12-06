@@ -47,6 +47,10 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
 
   let saving: Promise<void> | null = null
   let dirty = false
+  /** The board being loaded, until it shows (or fails to). */
+  let loading: { id: BoardId; done: Promise<void> } | null = null
+  /** What a load waits for first: writes to that board made elsewhere (`todoActions`). */
+  let beforeLoad: (id: BoardId) => Promise<unknown> = () => Promise.resolve()
 
   /** Notes that exist here but not in the last saved board. */
   const unsavedNoteIds = computed(() => {
@@ -74,6 +78,20 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     boards.value = [entry, ...boards.value.filter((s) => s.id !== b.id)]
   }
 
+  /** Loads and shows a board, after any write to it that is on its way. */
+  function loadAndShow(id: BoardId): Promise<void> {
+    const done = (async () => {
+      await beforeLoad(id).catch(() => undefined)
+      show(await repo.load(id), true)
+    })()
+    const entry = { id, done: done.catch(() => undefined) }
+    loading = entry
+    void entry.done.then(() => {
+      if (loading === entry) loading = null
+    })
+    return done
+  }
+
   /**
    * Loads the board list and opens `preferredId` when it exists, else the
    * most recent board. With no boards at all it starts a new one, which is
@@ -85,7 +103,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     try {
       boards.value = await repo.list()
       const id = boards.value.find((s) => s.id === preferredId)?.id ?? boards.value[0]?.id
-      if (id) show(await repo.load(id), true)
+      if (id) await loadAndShow(id)
       else show(createBoard(ctx), false)
     } catch (e) {
       failLoad(e)
@@ -107,7 +125,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     loadState.value = 'loading'
     loadError.value = null
     try {
-      show(await repo.load(id), true)
+      await loadAndShow(id)
     } catch (e) {
       if (e instanceof BoardNotFoundError) boards.value = boards.value.filter((s) => s.id !== id)
       failLoad(e)
@@ -193,6 +211,12 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     /** Lists a board that was just saved elsewhere (the Todos board, made from the Day view). */
     knowBoard(b: Board) {
       if (!boards.value.some((s) => s.id === b.id)) boards.value = [{ id: b.id, name: b.name, updatedAt: ctx.now() }, ...boards.value]
+    },
+    /** Resolves once the board now loading has shown; null when that board isn't loading. */
+    pendingLoad: (id: BoardId): Promise<void> | null => (loading?.id === id ? loading.done : null),
+    /** Makes every load of a board wait for `gate(id)` first. */
+    holdLoads(gate: (id: BoardId) => Promise<unknown>) {
+      beforeLoad = gate
     },
     /** Resolves when no save is running. */
     whenSaved: () => saving ?? Promise.resolve(),
