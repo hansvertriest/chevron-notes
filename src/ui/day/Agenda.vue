@@ -133,7 +133,7 @@ function sub(i: PlanItem) {
   overflow: auto;
   overscroll-behavior: contain;
   /* Room at the top for the now pill, which floats over the agenda. */
-  padding: 40px 10px calc(120px + env(safe-area-inset-bottom, 0px));
+  padding: 50px 10px calc(120px + env(safe-area-inset-bottom, 0px));
 }
 .next {
   margin: 4px 0 10px;

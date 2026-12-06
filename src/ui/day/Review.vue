@@ -377,7 +377,7 @@ function meta(s: ItemSummary) {
 @media (max-width: 639px) {
   .inner {
     /* Room at the top for the now pill, which floats over the review. */
-    padding: 44px 12px 140px;
+    padding: 50px 12px 140px;
   }
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
