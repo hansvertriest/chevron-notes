@@ -19,6 +19,28 @@ Performance issue -improved-by> raising max_connections limit
 - Relations are pairs (`blocked-by` / `blocks`). They are stored and shown in
   the pair's canonical direction. An unknown name asks you to define it.
 
+### Todos: estimates and times
+
+```
+TODO: Book tickets ~5m
+TODO: Review PR ~20m @11:00
+TODO: Write proposal ~30m -> @better logging
+TODO: @better logging ~1h
+```
+
+- At the end of a `TODO:` note, `~30m`, `~1h`, `~1h30` or `~1.5h` sets its
+  estimate, and `@11:00` (or `@9.30`, 24-hour clock) plans a block today at
+  that time, as long as the estimate (30 minutes without one). Anywhere else
+  they are plain text, and `@` followed by a digit never links a note.
+- A todo with `~` or `@time` is added to today's plan. The bar shows it as
+  chips (`~20m` `11:00–11:20` `today`), and a time like `@25:00` as a red chip.
+- `TODO: @note` makes an existing note a todo; `-> @note` links to a note, as
+  in any chain.
+- In the Day view (Alt+D), every todo typed in the bar is added to today. One
+  without an `@` link goes to the **Todos** board (made the first time it is
+  needed); one with an `@` link goes to the board last open on the canvas.
+- The note editor has an estimate field as well.
+
 ## Run it
 
 Needs Node 22.18 or newer (the API runs TypeScript through Node's built-in type stripping).
