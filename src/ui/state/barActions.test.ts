@@ -159,6 +159,14 @@ describe('bar actions', () => {
     expect(dayInput(work, 'idea -> @better', 'day')).toBe('TODO: idea -> @better')
   })
 
+  it('keeps the note and warns when today can’t take it', async () => {
+    const { bar, boards, day } = await setup()
+    day.addTyped = async () => 'Today’s plan isn’t loaded: server down'
+    const r = await bar.submit('TODO: Review PR ~20m', 'canvas')
+    expect(r.warning).toBe('Added, but not to today: Today’s plan isn’t loaded: server down')
+    expect(noteNamed(boards.board.value.notes, 'Review PR')).toBeDefined()
+  })
+
   it('refuses a relation the Todos board doesn’t know, and writes nothing', async () => {
     const { bar, boardRepo } = await setup()
     await expect(bar.submit('TODO: a -frobs> b', 'day')).rejects.toThrow(DomainError)

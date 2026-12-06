@@ -350,6 +350,33 @@ describe('dayStore', () => {
     expect(day.itemState(day.plan.value!.items[0]!)).toBe('done')
     expect(reads).toEqual([])
   })
+
+  it('addTyped says why when today can’t be loaded, and adds nothing', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: Call dentist'])
+    const loadDay = dayRepo.loadDay.bind(dayRepo)
+    dayRepo.loadDay = async () => {
+      throw new Error('server down')
+    }
+    const failed = await day.addTyped([{ ref: refs[0]!, text: 'Call dentist', boardName: 'Work', at: 600 }])
+    expect(failed).toBe('Today’s plan isn’t loaded: server down')
+    expect(day.plan.value).toBeNull()
+    expect(dayRepo.saves).toEqual([])
+
+    // Once the server is back, the next one loads today first and lands.
+    dayRepo.loadDay = loadDay
+    expect(await day.addTyped([{ ref: refs[0]!, text: 'Call dentist', boardName: 'Work', at: 600 }])).toBeNull()
+    expect(day.plan.value?.items).toMatchObject([{ text: 'Call dentist', block: { start: 600, minutes: 30 } }])
+  })
+
+  it('addTyped with nothing to add does nothing', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { day, dayRepo } = await setup(ctx)
+    expect(await day.addTyped([])).toBeNull()
+    expect(day.loadState.value).toBe('idle')
+    expect(dayRepo.saves).toEqual([])
+  })
 })
 
 describe('dayStore: the timer', () => {
