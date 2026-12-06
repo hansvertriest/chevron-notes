@@ -331,4 +331,21 @@ describe('dayStore', () => {
     expect(day.plan.value?.date).toBe('2026-12-07')
     expect(texts(day.plan.value)).toEqual(['a', 'b'])
   })
+
+  it('doesn’t read boards again for items that are done', async () => {
+    const ctx = clockAt(2026, 12, 5)
+    const { dayRepo, boardRepo, boards, actions } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    const reads: string[] = []
+    const day = createDayStore(dayRepo, boards, { ...actions, readBoard: (id) => (reads.push(id), actions.readBoard(id)) }, ctx)
+    await day.load()
+    day.addToday(refs[0]!)
+    await day.markDone(refs[0]!)
+    await actions.whenWritten()
+    reads.length = 0
+    await day.refresh()
+    await day.refresh()
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('done')
+    expect(reads).toEqual([])
+  })
 })

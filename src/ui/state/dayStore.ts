@@ -272,17 +272,19 @@ export function createDayStore(
 
   /**
    * Reconciles every item: what the index and open board don't cover (a todo
-   * done or deleted on another board) is looked up on its board.
+   * done or deleted on another board) is looked up on its board. Items that
+   * are done already are not.
    */
   async function reconcileAll() {
     const p = plan.value
     if (!p) return
     const looked = new Map<string, { state: NoteState; text?: string }>()
-    const unknownBoards = new Set(p.items.filter((i) => !knownState(i.ref)).map((i) => i.ref.boardId))
-    for (const boardId of unknownBoards) {
+    // A done item stays done here until it is reopened, so it isn't looked up.
+    const unknown = p.items.filter((i) => !i.doneAt && !knownState(i.ref))
+    for (const boardId of new Set(unknown.map((i) => i.ref.boardId))) {
       try {
         const b = await actions.readBoard(boardId)
-        for (const i of p.items.filter((x) => x.ref.boardId === boardId)) {
+        for (const i of unknown.filter((x) => x.ref.boardId === boardId)) {
           const note = b?.notes.find((n) => n.id === i.ref.noteId)
           const open = note?.labels?.includes('todo')
           looked.set(key(i.ref), note ? { state: open ? 'open' : 'closed', text: note.text } : { state: 'deleted' })
