@@ -11,13 +11,18 @@ import { useClock } from '../state/useClock'
  * whether that is still what is going on.
  */
 
+defineProps<{
+  /** In the Day view on wider screens the pill sits in the header row, right of the switch, clear of the timeline. */
+  inHeader?: boolean
+}>()
 const emit = defineEmits<{ show: [ref: TodoRef] }>()
 
 /** A timer still running after this long gets a "still on it?" hint. */
 const LONG_SESSION_MINUTES = 3 * 60
 
 const day = useDayStore()
-const now = useClock(1000)
+// Seconds only matter while a timer runs.
+const now = useClock(() => (day.running.value ? 1000 : 60_000))
 
 const running = computed(() => day.running.value)
 const next = computed(() => day.upNext.value)
@@ -35,19 +40,23 @@ const total = computed(() => {
   const today = actualMinutes(r, nowIso.value)
   return `${formatDuration(today)} today${r.priorMinutes ? ` · ${formatDuration(r.priorMinutes)} before` : ''}`
 })
+/** What a screen reader hears for the whole pill. */
+const label = computed(() =>
+  running.value ? `Timer: ${running.value.text}` : next.value ? `Timer: next is ${next.value.text}` : 'Timer',
+)
 </script>
 
 <template>
-  <div v-if="day.loadState.value === 'ready' && (running || next)" class="pill" :class="{ on: !!running }">
+  <div v-if="day.loadState.value === 'ready' && (running || next)" class="pill" :class="{ on: !!running, head: inHeader }" role="group" :aria-label="label">
     <template v-if="running">
       <button class="txt" type="button" :title="`Show the note · ${total}`" @click="emit('show', running.ref)">
         <span class="dot" aria-hidden="true"></span>
         <span class="t">{{ running.text }}</span>
         <span class="el">{{ elapsed }}</span>
       </button>
-      <span v-if="long" class="long" :title="`The timer has run since ${elapsed} ago`">still on this?</span>
+      <span v-if="long" class="long" :title="`The timer has run for ${elapsed}`">still on this?</span>
       <button class="ic" type="button" title="Stop (/stop)" aria-label="Stop" @click="day.stop()">■</button>
-      <button class="ic ok" type="button" title="Done (✓)" aria-label="Done" @click="day.finish(running.ref)">✓</button>
+      <button class="ic ok" type="button" title="Done (✓)" :aria-label="`Done: ${running.text}`" @click="day.finish(running.ref)">✓</button>
       <button
         v-if="next"
         class="ic"
@@ -173,6 +182,20 @@ const total = computed(() => {
 .txt:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+/* Day view: in the header row, between the Canvas/Day switch and the save status. */
+@media (min-width: 641px) {
+  .pill.head {
+    top: 6px;
+    left: calc(50% + 68px);
+    transform: none;
+    max-width: calc(50% - 160px);
+  }
+}
+@media (min-width: 641px) and (pointer: coarse) {
+  .pill.head {
+    top: 3px;
+  }
 }
 /* Phones: clear of the label and sketch buttons on the right. */
 @media (max-width: 640px) {

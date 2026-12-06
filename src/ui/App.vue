@@ -334,7 +334,7 @@ onBeforeUnmount(() => {
     <DayView v-if="view === 'day'" @show="showTodo" />
     <Review v-if="view === 'day' && reviewOpen" @close="reviewOpen = false" />
     <ViewSwitch :view="view" @switch="switchView" />
-    <NowPill @show="showTodo" />
+    <NowPill :in-header="view === 'day'" @show="showTodo" />
     <DayNotices />
 
     <SaveToast v-if="store.saveState.value === 'failed'" :error="store.saveError.value" @retry="store.retrySave" />
