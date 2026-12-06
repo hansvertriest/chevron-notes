@@ -29,6 +29,8 @@ export function completionContext(board: Board, beforeCursor: string): Completio
   const at = /@([^@]*)$/.exec(beforeCursor)
   if (!at) return null
   const query = at[1]!
+  // `@10:30` is a time, never a note.
+  if (/^\d/.test(query)) return null
   // A relation after the @reference means the reference is finished.
   if (/\s\/?-[a-z0-9_-]*>/i.test(query)) return null
   // So does a space after the full text of a note (what picking one inserts).

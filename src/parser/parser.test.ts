@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyChain, createBoard, PLAIN_TYPE_ID, type Board } from '../domain'
 import { testContext } from '../domain/testing'
 import { applyPick, completionContext, relationInsert, relationOptions } from './completion'
-import { parseChain } from './parse'
+import { parseChain, parseEstimate, type NodeSegment } from './parse'
 import { resolveChain } from './resolve'
 
 function boardWith(...texts: string[]): Board {
@@ -188,5 +188,109 @@ describe('relationOptions', () => {
     const input = 'a -bl b'
     expect(applyPick(input, 5, 2, relationInsert(blocked!))).toEqual({ value: 'a -blocked-by> b', cursor: 15 })
     expect(applyPick('a /-bl b', 6, 3, relationInsert(blocked!))).toEqual({ value: 'a /-blocked-by> b', cursor: 16 })
+  })
+})
+
+describe('plan tokens on TODO: nodes', () => {
+  const plan = (input: string) => parseChain(input)[0] as NodeSegment
+
+  it('reads every estimate form', () => {
+    for (const [token, minutes] of [
+      ['~5m', 5],
+      ['~30m', 30],
+      ['~1h', 60],
+      ['~1h30', 90],
+      ['~1h30m', 90],
+      ['~1.5h', 90],
+      ['~2h05', 125],
+      ['~90m', 90],
+    ] as const) {
+      expect(plan(`TODO: Book tickets ${token}`), token).toMatchObject({ text: 'Book tickets', labels: ['todo'], plan: { estimate: minutes } })
+    }
+    expect(parseEstimate('1h75')).toBeNull()
+    expect(parseEstimate('2')).toBeNull()
+  })
+
+  it('reads a start time with : or .', () => {
+    expect(plan('TODO: Review PR @11:00').plan).toEqual({ at: 660 })
+    expect(plan('TODO: Review PR @9.30').plan).toEqual({ at: 570 })
+    expect(plan('TODO: Review PR @0:05').plan).toEqual({ at: 5 })
+  })
+
+  it('reads both tokens in either order', () => {
+    expect(plan('TODO: Review PR ~20m @11:00')).toMatchObject({ text: 'Review PR', plan: { estimate: 20, at: 660 } })
+    expect(plan('todo: Review PR @11:00 ~20m')).toMatchObject({ text: 'Review PR', plan: { estimate: 20, at: 660 } })
+  })
+
+  it('reads tokens only at the end of the node', () => {
+    expect(plan('TODO: meet @10:30 about ~1h of logs')).toMatchObject({ text: 'meet @10:30 about ~1h of logs' })
+    expect(plan('TODO: meet @10:30 about ~1h of logs')).not.toHaveProperty('plan')
+    const segs = parseChain('TODO: Write proposal ~30m -> @better logging')
+    expect(segs[0]).toMatchObject({ text: 'Write proposal', plan: { estimate: 30 } })
+    expect(segs[2]).toMatchObject({ text: 'better logging', ref: true })
+    expect(segs[2]).not.toHaveProperty('plan')
+  })
+
+  it('turns an existing note into a todo with an estimate', () => {
+    expect(plan('TODO: @better logging ~1h')).toMatchObject({ text: 'better logging', ref: true, labels: ['todo'], plan: { estimate: 60 } })
+  })
+
+  it('keeps a question label before the tokens', () => {
+    expect(plan('TODO: why is it slow? ~15m')).toMatchObject({ text: 'why is it slow', labels: ['question', 'todo'], plan: { estimate: 15 } })
+  })
+
+  it('ignores the tokens without TODO:', () => {
+    expect(plan('Book tickets ~5m @11:00')).toEqual({ kind: 'node', text: 'Book tickets ~5m @11:00', ref: false, labels: [], start: 0, end: 23 })
+    expect(plan('e-mail ~ish')).not.toHaveProperty('plan')
+    expect(plan('TODO: e-mail ~ish')).toMatchObject({ text: 'e-mail ~ish' })
+    expect(plan('TODO: e-mail ~ish')).not.toHaveProperty('plan')
+    expect(plan('/etc/hosts @home')).toMatchObject({ text: '/etc/hosts @home', ref: false })
+  })
+
+  it('never reads @ and a digit as a note reference', () => {
+    expect(plan('@10:30')).toMatchObject({ text: '@10:30', ref: false })
+    expect(plan('@perf')).toMatchObject({ text: 'perf', ref: true })
+  })
+
+  it('reports times that are not on a clock and broken estimates', () => {
+    expect(plan('TODO: x @25:00').plan).toEqual({ error: 'There is no 25:00 on a clock.' })
+    expect(plan('TODO: x @10:75').plan?.error).toBe('There is no 10:75 on a clock.')
+    expect(plan('TODO: x @11').plan?.error).toMatch(/not a time/)
+    expect(plan('TODO: x ~5').plan?.error).toMatch(/not an estimate/)
+    expect(plan('TODO: x ~0m').plan?.error).toMatch(/at least a minute/)
+    expect(plan('TODO: x ~25h').plan?.error).toMatch(/24h at most/)
+    expect(plan('TODO: x ~5m ~10m').plan?.error).toMatch(/one estimate/)
+    expect(plan('TODO: x @9:00 @10:00').plan?.error).toMatch(/one start time/)
+  })
+})
+
+describe('resolveChain with plan tokens', () => {
+  const board = boardWith('better logging')
+
+  it('puts the estimate on the plan for new and existing notes', () => {
+    expect(resolveChain(board, 'TODO: Review PR ~20m @11:00').plan?.nodes).toEqual([{ kind: 'new', text: 'Review PR', labels: ['todo'], estimate: 20 }])
+    expect(resolveChain(board, 'TODO: @better ~1h').plan?.nodes).toEqual([{ kind: 'existing', id: board.notes[0]!.id, labels: ['todo'], estimate: 60 }])
+    expect(resolveChain(board, 'TODO: Call dentist').plan?.nodes).toEqual([{ kind: 'new', text: 'Call dentist', labels: ['todo'] }])
+  })
+
+  it('blocks the chain on a bad token or a todo with no words', () => {
+    const r = resolveChain(board, 'TODO: x @25:00')
+    expect(r.errors).toEqual(['There is no 25:00 on a clock.'])
+    expect(r.plan).toBeNull()
+    expect(resolveChain(board, 'TODO: ~20m').errors).toEqual(['A todo needs a few words before its ~estimate or @time.'])
+  })
+
+  it('keeps notes that only look like tokens', () => {
+    expect(resolveChain(board, 'e-mail ~ish').plan?.nodes).toEqual([{ kind: 'new', text: 'e-mail ~ish', labels: [] }])
+    expect(resolveChain(board, '/etc/hosts').plan?.nodes).toEqual([{ kind: 'new', text: '/etc/hosts', labels: [] }])
+  })
+})
+
+describe('completion after @ and a digit', () => {
+  it('suggests no notes for a time', () => {
+    const board = boardWith('10 things')
+    expect(completionContext(board, 'TODO: x @1')).toBeNull()
+    expect(completionContext(board, 'TODO: x @10:')).toBeNull()
+    expect(completionContext(board, 'TODO: x @b')).toMatchObject({ kind: 'note', query: 'b' })
   })
 })

@@ -56,7 +56,11 @@ export function resolveReference(board: Board, query: string): { note?: Note; ma
 }
 
 function resolveNode(board: Board, seg: NodeSegment, errors: string[], newTexts: Set<string>): ResolvedNode {
-  if (!seg.text) return { ...seg, status: 'empty', display: '' }
+  if (seg.plan?.error) errors.push(seg.plan.error)
+  if (!seg.text) {
+    if (seg.plan) errors.push('A todo needs a few words before its ~estimate or @time.')
+    return { ...seg, status: 'empty', display: '' }
+  }
   if (seg.ref) {
     const { note, matches } = resolveReference(board, seg.text)
     if (note) return { ...seg, status: 'ref', noteId: note.id, display: note.text }
@@ -120,11 +124,12 @@ export function resolveChain(board: Board, input: string): ResolvedChain {
     errors.length || unknownNames.length || empty
       ? null
       : {
-          nodes: nodes.map((n) =>
-            n.noteId
-              ? { kind: 'existing', id: n.noteId, labels: n.labels }
-              : { kind: 'new', text: n.text, labels: n.labels },
-          ),
+          nodes: nodes.map((n) => {
+            const estimate = n.plan?.estimate !== undefined ? { estimate: n.plan.estimate } : {}
+            return n.noteId
+              ? { kind: 'existing', id: n.noteId, labels: n.labels, ...estimate }
+              : { kind: 'new', text: n.text, labels: n.labels, ...estimate }
+          }),
           links: relations.map((r, i) => ({
             typeId: r.type!.id,
             canonical: r.canonical!,
