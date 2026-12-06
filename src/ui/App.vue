@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
     </template>
 
     <DayView v-if="view === 'day'" @show="showTodo" />
-    <Review v-if="view === 'day' && reviewOpen" @close="reviewOpen = false" />
+    <Review v-if="view === 'day' && reviewOpen" :now="clock" @close="reviewOpen = false" @show="showTodo" />
     <ViewSwitch :view="view" @switch="switchView" />
     <NowPill :in-header="view === 'day'" @show="showTodo" />
     <DayNotices />
