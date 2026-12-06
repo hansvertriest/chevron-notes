@@ -2,19 +2,27 @@ import { computed, inject, readonly, ref, shallowRef, watch, type InjectionKey }
 import {
   addItem,
   carryOver,
+  closeAtEndOfDay,
   createDay,
   DEFAULT_BLOCK_MINUTES,
   DomainError,
+  finishItem,
   itemById,
   itemByRef,
   localDate,
   minuteOfDay,
   moveBlock,
   nextFreeSlot,
+  nextItem,
   planBlock,
   reconcile,
   removeItem,
+  reopenItem,
   resizeBlock,
+  runningItem,
+  splitAtMidnight,
+  startItem,
+  stopRunning,
   systemContext,
   TODOS_BOARD_ID,
   unplan,
@@ -71,6 +79,7 @@ export interface TypedTodo {
 }
 
 const key = (ref: TodoRef) => `${ref.boardId}\u0000${ref.noteId}`
+const sameKey = (a: TodoRef, b: TodoRef) => key(a) === key(b)
 
 export function createDayStore(
   repo: DayRepository,
@@ -88,6 +97,12 @@ export function createDayStore(
   const saveError = ref<string | null>(null)
   /** The last thing that went wrong outside loading and saving, for a toast. */
   const notice = ref<string | null>(null)
+  /** Something to read before it goes away, such as the timer stopping at midnight. */
+  const alert = ref<string | null>(null)
+  /** The todo just finished with ✓, for a moment, so it can be undone. */
+  const undoable = shallowRef<{ ref: TodoRef; text: string } | null>(null)
+  /** Index entries of todos finished here, so Undo can put them back without a refetch. */
+  const finishedEntries = new Map<string, TodoIndexEntry>()
 
   let saving: Promise<void> | null = null
   let dirty = false
@@ -165,8 +180,19 @@ export function createDayStore(
     const prevDate = (await repo.listDays()).find((d) => d < date)
     // The plan still on screen may be newer than its stored file (its save failed).
     const ownIsLatest = local && local.date < date && (!prevDate || local.date >= prevDate)
-    const prev = ownIsLatest ? local : prevDate ? await repo.loadDay(prevDate) : null
+    let prev = ownIsLatest ? local : prevDate ? await repo.loadDay(prevDate) : null
     if (!prev) return createDay(date)
+    const left = runningItem(prev)
+    if (left && !ownIsLatest) {
+      // The app was closed with the timer on: it stopped at the end of that day.
+      prev = closeAtEndOfDay(prev)
+      alert.value = `The timer on “${left.text}” was still running and stopped at midnight.`
+      try {
+        await repo.saveDay(prev)
+      } catch {
+        // Today's carry-over counts it as stopped all the same.
+      }
+    }
     return carryOver(prev, date, (ref) => openByKey.value.has(key(ref)), ctx)
   }
 
@@ -178,17 +204,35 @@ export function createDayStore(
       loadError.value = null
       try {
         const date = today()
-        const earlier = plan.value && plan.value.date < date ? plan.value : null
+        let earlier = plan.value && plan.value.date < date ? plan.value : null
+        // The timer ran into the new day with the app open.
+        const runOver = earlier && runningItem(earlier) ? earlier : null
         // An earlier day still on screen gets its unsaved changes saved
-        // (a failed save is tried once more) before today replaces it.
-        if (earlier) {
+        // (a failed save is tried once more) before today replaces it, with
+        // its timer stopped at its end.
+        if (runOver) {
+          plan.value = closeAtEndOfDay(runOver)
+          version++
+          await save()
+        } else if (earlier) {
           await (saving ?? Promise.resolve())
           if (saveState.value === 'failed') await save()
         }
+        if (earlier) earlier = plan.value
         const [day, todos] = await Promise.all([repo.loadDay(date), repo.todos()])
         index.value = todos
-        plan.value = day ?? (await createToday(date, earlier))
+        let next = day ?? (await createToday(date, earlier))
+        let split = false
+        if (runOver) {
+          // It goes on from 00:00, unless the new day was noticed late (the device slept).
+          const r = splitAtMidnight(runOver, next, ctx.now())
+          next = r.next
+          split = r.continued
+          if (!r.continued) alert.value = `Timer stopped at midnight: “${runningItem(runOver)!.text}”.`
+        }
+        plan.value = next
         version++
+        if (split && day) await save()
         if (!day) {
           // Stored before anything can change it, so a day another device
           // started meanwhile is taken instead of overwritten.
@@ -261,7 +305,10 @@ export function createDayStore(
       else if (s) gone.delete(key(i.ref))
     }
     if (gone.size !== deleted.value.size || [...gone].some((k) => !deleted.value.has(k))) deleted.value = gone
-    const next = reconcile(p, seen, ctx.now())
+    let next = reconcile(p, seen, ctx.now())
+    // The note of the running todo is gone: its timer stops.
+    const running = runningItem(next)
+    if (running && gone.has(key(running.ref))) next = stopRunning(next, ctx)
     if (next !== p) change(next)
   }
 
@@ -393,6 +440,150 @@ export function createDayStore(
     task.catch((e) => (notice.value = `${what}: ${e instanceof Error ? e.message : String(e)}`))
   }
 
+
+  /* ---------- the timer ---------- */
+
+  const running = computed(() => (plan.value ? runningItem(plan.value) : undefined))
+  /** What `/next` would start: open, not running, and its note still there. */
+  const upNext = computed(() =>
+    plan.value ? nextItem(plan.value, nowMinute(), (i) => itemState(i) === 'open') : undefined,
+  )
+
+  /** Starts a todo's timer, putting it on today first. Null when it started, or why not. */
+  function start(ref: TodoRef): string | null {
+    const p = plan.value
+    if (!p) return 'Today’s plan isn’t loaded yet.'
+    const onDay = itemByRef(p, ref)
+    if (onDay && itemState(onDay) === 'deleted') return `The note of “${onDay.text}” is deleted.`
+    if (onDay?.doneAt) return `“${onDay.text}” is done. Undo or reopen it first.`
+    try {
+      const { p: added, item } = withItem(p, ref)
+      const next = startItem(added, item.id, ctx)
+      if (next !== p) change(next)
+      return null
+    } catch (e) {
+      if (!(e instanceof DomainError)) throw e
+      return e.message
+    }
+  }
+
+  function stop(): string | null {
+    if (!running.value) return 'No timer is running.'
+    run((p) => stopRunning(p, ctx))
+    return null
+  }
+
+  /**
+   * Finishes a todo: its timer stops and its note loses the TODO label,
+   * wherever it is. Undo puts the label back. A todo not on today is only
+   * marked done on its note.
+   */
+  async function finish(ref: TodoRef, offerUndo = true): Promise<string | null> {
+    const p = plan.value
+    const item = p && itemByRef(p, ref)
+    if (p && item && !item.doneAt) run((x) => finishItem(x, item.id, ctx))
+    const entry = index.value.find((e) => e.boardId === ref.boardId && e.noteId === ref.noteId)
+    const text = item?.text ?? openByKey.value.get(key(ref))?.text ?? ''
+    try {
+      await actions.setDone(ref, true)
+    } catch (e) {
+      // The note is still open: so is the item.
+      const now = plan.value && itemByRef(plan.value, ref)
+      if (now?.doneAt) run((x) => reopenItem(x, now.id))
+      const why = `Marking it done failed: ${e instanceof Error ? e.message : String(e)}`
+      notice.value = why
+      return why
+    }
+    if (entry) finishedEntries.set(key(ref), entry)
+    index.value = index.value.filter((e) => !(e.boardId === ref.boardId && e.noteId === ref.noteId))
+    apply((r) => (r.boardId === ref.boardId && r.noteId === ref.noteId ? { state: 'closed' } : knownState(r)))
+    if (offerUndo) undoable.value = { ref, text }
+    return null
+  }
+
+  /** Opens a finished todo again: the label is back and the item is open. */
+  async function reopen(ref: TodoRef): Promise<string | null> {
+    if (undoable.value && sameKey(undoable.value.ref, ref)) undoable.value = null
+    try {
+      await actions.setDone(ref, false)
+    } catch (e) {
+      const why = `Reopening it failed: ${e instanceof Error ? e.message : String(e)}`
+      notice.value = why
+      return why
+    }
+    const entry = finishedEntries.get(key(ref))
+    finishedEntries.delete(key(ref))
+    if (entry && ref.boardId !== liveBoard()?.id) index.value = [...index.value, entry]
+    const item = plan.value && itemByRef(plan.value, ref)
+    if (item?.doneAt) run((p) => reopenItem(p, item.id))
+    apply((r) => (sameKey(r, ref) ? { state: 'open' } : knownState(r)))
+    return null
+  }
+
+  /** Stops the timer and starts what comes next. Returns why not, or null. */
+  function startNext(): string | null {
+    const next = upNext.value
+    if (!next) {
+      if (running.value) stop()
+      return 'Nothing else is on today.'
+    }
+    return start(next.ref)
+  }
+
+  /** `/done`: finishes the running todo and starts the next one. */
+  async function doneAndNext(): Promise<string | null> {
+    const r = running.value
+    if (!r) return 'No timer is running.'
+    // Chosen before finishing, so it is never the todo just finished.
+    const next = upNext.value
+    const failed = await finish(r.ref)
+    if (failed) return failed
+    return next ? start(next.ref) : null
+  }
+
+  /**
+   * The todo `/now query` means: today's open items first, then the backlog;
+   * within each, the best match (whole text, then start, then a word's start,
+   * then anywhere), shorter texts first. `@text` names a note on the open
+   * board, where `@` looks.
+   */
+  function findTodo(query: string, note = false): { ref: TodoRef; text: string } | string {
+    const q = query.toLowerCase()
+    const live = liveBoard()
+    if (note && live) {
+      const n = live.notes.find((x) => x.text.toLowerCase() === q)
+      if (n && !n.labels?.includes('todo')) {
+        const onDay = plan.value && itemByRef(plan.value, { boardId: live.id, noteId: n.id })
+        if (!onDay) return `“${n.text}” isn’t a todo.`
+      }
+      if (n) return { ref: { boardId: live.id, noteId: n.id }, text: n.text }
+    }
+    const score = (text: string) => {
+      const t = text.toLowerCase()
+      if (t === q) return 0
+      if (t.startsWith(q)) return 1
+      if (new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(t)) return 2
+      return t.includes(q) ? 3 : -1
+    }
+    const best = <T extends { text: string }>(xs: T[]) =>
+      xs
+        .map((x) => ({ x, s: score(x.text) }))
+        .filter((m) => m.s >= 0)
+        .sort((a, b) => a.s - b.s || a.x.text.length - b.x.text.length)[0]?.x
+    const today = best((plan.value?.items ?? []).filter((i) => itemState(i) === 'open'))
+    if (today) return { ref: today.ref, text: today.text }
+    const later = best(backlog.value.flatMap((g) => g.entries))
+    if (later) return { ref: later.ref, text: later.text }
+    return `No open todo matches “${query}”.`
+  }
+
+  /** `/now [query]`: starts the todo named, or the next one. */
+  function startMatching(query: string, note = false): string | null {
+    if (!query) return startNext()
+    const found = findTodo(query, note)
+    return typeof found === 'string' ? found : start(found.ref)
+  }
+
   return {
     plan: computed(() => plan.value),
     backlog,
@@ -401,6 +592,18 @@ export function createDayStore(
     saveState: readonly(saveState),
     saveError: readonly(saveError),
     notice,
+    alert,
+    undoable,
+    running,
+    upNext,
+    start,
+    stop,
+    finish,
+    reopen,
+    startNext,
+    doneAndNext,
+    findTodo,
+    startMatching,
     load,
     ensureLoaded,
     refresh,
@@ -504,17 +707,8 @@ export function createDayStore(
     remove(itemId: string) {
       run((p) => removeItem(p, itemId))
     },
-    /** Finishes a todo by removing its TODO label, wherever its note is. */
-    async markDone(ref: TodoRef) {
-      try {
-        await actions.setDone(ref, true)
-      } catch (e) {
-        notice.value = `Marking it done failed: ${e instanceof Error ? e.message : String(e)}`
-        return
-      }
-      index.value = index.value.filter((e) => !(e.boardId === ref.boardId && e.noteId === ref.noteId))
-      apply((r) => (r.boardId === ref.boardId && r.noteId === ref.noteId ? { state: 'closed' } : knownState(r)))
-    },
+    /** ✓: finishes a todo (stopping its timer), wherever its note is, with Undo. */
+    markDone: (ref: TodoRef) => finish(ref),
   }
 }
 

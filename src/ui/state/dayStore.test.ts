@@ -6,6 +6,8 @@ import {
   createBoard,
   createDay,
   planBlock,
+  runningItem,
+  startItem,
   TODOS_BOARD_ID,
   type Board,
   type Context,
@@ -347,5 +349,167 @@ describe('dayStore', () => {
     await day.refresh()
     expect(day.itemState(day.plan.value!.items[0]!)).toBe('done')
     expect(reads).toEqual([])
+  })
+})
+
+describe('dayStore: the timer', () => {
+  const sessions = (p: DayPlan | null | undefined, text: string) => p?.items.find((i) => i.text === text)?.sessions
+
+  it('switching closes the previous session at the same instant, and stop closes it', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boardRepo, dayRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+    await day.load()
+    expect(day.start(refs[0]!)).toBeNull()
+    expect(day.running.value?.text).toBe('a')
+    ctx.set(new Date(2026, 11, 5, 9, 20))
+    // b is in the backlog: starting it puts it on today.
+    expect(day.start(refs[1]!)).toBeNull()
+    expect(day.running.value?.text).toBe('b')
+    const t = (h: number, m: number) => new Date(2026, 11, 5, h, m).toISOString()
+    expect(sessions(day.plan.value, 'a')).toEqual([{ start: t(9, 0), end: t(9, 20) }])
+    expect(sessions(day.plan.value, 'b')).toEqual([{ start: t(9, 20), end: null }])
+    expect(day.stop()).toBeNull()
+    expect(day.running.value).toBeUndefined()
+    expect(day.stop()).toMatch(/No timer/)
+    await day.whenSaved()
+    expect(runningItem(dayRepo.days.get('2026-12-05')!)).toBeUndefined()
+  })
+
+  it('keeps the timer running across a reload and on a second device', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boardRepo, dayRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await day.load()
+    day.start(refs[0]!)
+    await day.whenSaved()
+    const boards = createBoardStore(boardRepo, ctx)
+    const again = createDayStore(dayRepo, boards, createTodoActions(boards, boardRepo), ctx)
+    await again.load()
+    expect(again.running.value?.text).toBe('a')
+  })
+
+  it('/done removes the label on another board and starts the next todo; Undo puts it back', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boards, boardRepo, actions } = await setup(ctx)
+    const other = await storeBoard(boardRepo, ctx, 'Other', ['TODO: review pr'])
+    const open = await storeBoard(boardRepo, ctx, 'Open', ['TODO: write docs'])
+    await boards.load(open.board.id)
+    await day.load()
+    day.addToday(other.refs[0]!)
+    day.addToday(open.refs[0]!)
+    day.start(other.refs[0]!)
+    expect(await day.doneAndNext()).toBeNull()
+    await actions.whenWritten()
+    expect((await boardRepo.load(other.board.id)).notes[0]!.labels ?? []).not.toContain('todo')
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('done')
+    expect(day.running.value?.text).toBe('write docs')
+    expect(day.undoable.value?.text).toBe('review pr')
+
+    await day.reopen(other.refs[0]!)
+    await actions.whenWritten()
+    expect((await boardRepo.load(other.board.id)).notes[0]!.labels).toContain('todo')
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('open')
+    expect(day.undoable.value).toBeNull()
+    // Still open after a refresh, now that the index has it again.
+    await day.refresh()
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('open')
+  })
+
+  it('refuses to start a done todo, and /next skips what just ran', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boardRepo, actions } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+    await day.load()
+    day.addToday(refs[0]!)
+    day.addToday(refs[1]!)
+    await day.finish(refs[0]!)
+    await actions.whenWritten()
+    expect(day.start(refs[0]!)).toMatch(/done/)
+    expect(day.startNext()).toBeNull()
+    expect(day.running.value?.text).toBe('b')
+    expect(day.startNext()).toMatch(/Nothing else/)
+    expect(day.running.value).toBeUndefined()
+  })
+
+  it('/now finds today’s todos first, then the backlog, and an @note on the open board', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boards, boardRepo } = await setup(ctx)
+    const work = await storeBoard(boardRepo, ctx, 'Work', ['TODO: Review PR', 'TODO: Improve sprint', 'better logging'])
+    await boards.load(work.board.id)
+    await day.load()
+    day.addToday(work.refs[1]!)
+    // "pr" is in both, but today's item wins.
+    expect(day.findTodo('pr')).toEqual({ ref: work.refs[1], text: 'Improve sprint' })
+    expect(day.findTodo('review')).toEqual({ ref: work.refs[0], text: 'Review PR' })
+    expect(day.findTodo('nothing like it')).toMatch(/No open todo/)
+    expect(day.findTodo('better logging', true)).toMatch(/isn’t a todo/)
+    expect(day.startMatching('Review PR', true)).toBeNull()
+    expect(day.running.value?.text).toBe('Review PR')
+    expect(day.startMatching('')).toBeNull()
+    expect(day.running.value?.text).toBe('Improve sprint')
+  })
+
+  it('stops the timer when the running todo’s note is deleted', async () => {
+    const ctx = clockAt(2026, 12, 5, 9)
+    const { day, boards, boardRepo } = await setup(ctx)
+    const { board, refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await boards.load(board.id)
+    await day.load()
+    day.start(refs[0]!)
+    boards.deleteNote(refs[0]!.noteId)
+    await nextTick()
+    expect(day.running.value).toBeUndefined()
+    expect(day.itemState(day.plan.value!.items[0]!)).toBe('deleted')
+  })
+
+  it('splits the timer at midnight with the app open', async () => {
+    const ctx = clockAt(2026, 12, 4, 23, 30)
+    const { day, boardRepo, dayRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await day.load()
+    day.start(refs[0]!)
+    ctx.set(new Date(2026, 11, 5, 0, 0, 30))
+    await day.refresh()
+    await day.whenSaved()
+    expect(day.plan.value?.date).toBe('2026-12-05')
+    expect(day.running.value?.text).toBe('a')
+    expect(sessions(day.plan.value, 'a')).toEqual([{ start: new Date(2026, 11, 5).toISOString(), end: null }])
+    expect(runningItem(dayRepo.days.get('2026-12-04')!)).toBeUndefined()
+    expect(sessions(dayRepo.days.get('2026-12-04'), 'a')![0]!.end).toBe(new Date(2026, 11, 4, 23, 59, 59, 999).toISOString())
+    expect(runningItem(dayRepo.days.get('2026-12-05')!)?.text).toBe('a')
+    expect(day.alert.value).toBeNull()
+  })
+
+  it('stops the timer at midnight when the new day is noticed late (the laptop slept)', async () => {
+    const ctx = clockAt(2026, 12, 4, 23, 30)
+    const { day, boardRepo, dayRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await day.load()
+    day.start(refs[0]!)
+    ctx.set(new Date(2026, 11, 5, 7, 15))
+    await day.refresh()
+    await day.whenSaved()
+    expect(day.plan.value?.date).toBe('2026-12-05')
+    expect(day.running.value).toBeUndefined()
+    expect(day.plan.value!.items[0]!.priorMinutes).toBe(30)
+    expect(runningItem(dayRepo.days.get('2026-12-04')!)).toBeUndefined()
+    expect(day.alert.value).toMatch(/stopped at midnight/)
+  })
+
+  it('closes a timer left running overnight with the app closed, and says so', async () => {
+    const ctx = clockAt(2026, 12, 4, 22)
+    const { day, boardRepo, dayRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    const added = addItem(createDay('2026-12-04'), refs[0]!, 'a', ctx)
+    const yesterday = startItem(added, added.items[0]!.id, ctx)
+    dayRepo.days.set('2026-12-04', yesterday)
+    ctx.set(new Date(2026, 11, 5, 8))
+    await day.load()
+    await day.whenSaved()
+    expect(runningItem(dayRepo.days.get('2026-12-04')!)).toBeUndefined()
+    expect(day.running.value).toBeUndefined()
+    expect(day.plan.value!.items[0]!.priorMinutes).toBe(120)
+    expect(day.alert.value).toMatch(/“a” was still running and stopped at midnight/)
   })
 })
