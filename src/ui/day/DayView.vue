@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, provide, ref, watch } from 'vue'
-import { formatDuration, type TodoRef } from '../../domain'
+import { formatDuration, formatSpan, itemById, itemByRef, type TodoRef } from '../../domain'
 import { useDayStore } from '../state/dayStore'
 import { onDateChange, useClock } from '../state/useClock'
 import { useMediaQuery } from '../viewport'
@@ -30,15 +30,25 @@ const drawerOpen = ref(false)
 /** A todo dragged out of the drawer onto the timeline: the drawer slides away so it doesn't cover it. */
 const drawerAway = ref(false)
 
+/** What the last drop did, for screen readers. */
+const announcement = ref('')
+
 function onDrop(p: DragPayload, t: NonNullable<DropTarget>) {
   if (p.kind === 'todo') drawerOpen.value = false
+  const text = p.kind === 'resize' ? (day.plan.value && itemById(day.plan.value, p.itemId)?.text) ?? 'Block' : p.text
   if (t.kind === 'backlog') {
-    if (p.kind === 'move') day.unplan(p.itemId)
+    if (p.kind === 'move') {
+      day.unplan(p.itemId)
+      announcement.value = `${text}: back to the backlog`
+    }
     return
   }
   if (p.kind === 'todo') day.planAt(p.ref, t.start)
   else if (p.kind === 'move') day.move(p.itemId, t.start)
   else day.resize(p.itemId, t.minutes)
+  const plan = day.plan.value
+  const planned = plan && (p.kind === 'todo' ? itemByRef(plan, p.ref) : itemById(plan, p.itemId))?.block
+  if (planned) announcement.value = `${text}: planned ${formatSpan(planned.start, planned.minutes)}`
 }
 
 const root = ref<HTMLElement | null>(null)
@@ -130,10 +140,19 @@ watch(day.notice, (n) => {
 
     <div v-if="ghost" class="ghost" :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }">{{ ghost.text }}</div>
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
+    <div class="sr" aria-live="polite">{{ announcement }}</div>
   </section>
 </template>
 
 <style scoped>
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .day {
   position: absolute;
   inset: 0;
