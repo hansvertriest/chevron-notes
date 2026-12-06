@@ -169,6 +169,9 @@ describe('bar actions', () => {
     const { bar, ctx, boardRepo } = await setup()
     const t = bar.target('anything', 'day')
     expect(bar.boardFor(t).notes).toEqual([])
+    // Previewing doesn't pretend the board was read, and keeps the same empty board.
+    expect(bar.todosBoard.value).toBeNull()
+    expect(bar.boardFor(t)).toBe(bar.boardFor(t))
     const stored = applyChain({ ...createBoard(ctx, 'Todos'), id: TODOS_BOARD_ID }, { nodes: [{ kind: 'new', text: 'Call dentist', labels: ['todo'] }], links: [] }, ctx).board
     await boardRepo.save(stored)
     await bar.loadTodosBoard()

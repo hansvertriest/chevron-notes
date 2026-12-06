@@ -103,10 +103,13 @@ export function createBarActions(
     return { boardId: TODOS_BOARD_ID, boardName: todosBoard.value?.name ?? TODOS_BOARD_NAME, standalone: true }
   }
 
-  /** The board a chain is previewed and resolved against. */
+  /** The Todos board the preview assumes before it has been read; made once, so ids stay the same. */
+  let emptyPreview: Board | null = null
+
+  /** The board a chain is previewed and resolved against. Reads only: it runs inside computeds. */
   function boardFor(t: BarTarget): Board {
     if (t.boardId === boards.board.value.id) return boards.board.value
-    return todosBoard.value ?? (todosBoard.value = emptyTodos())
+    return todosBoard.value ?? (emptyPreview ??= emptyTodos())
   }
 
   /** The chain as it will be added, resolved against `board`. */

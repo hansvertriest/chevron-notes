@@ -132,7 +132,10 @@ function openScreen(screen: 'day' | 'review') {
 
 /** Another device may have changed today: refetch when the app comes back into view. */
 function onReturn() {
-  if (document.visibilityState === 'visible' && dayStore.loadState.value !== 'idle') void dayStore.refresh()
+  if (document.visibilityState !== 'visible') return
+  if (dayStore.loadState.value !== 'idle') void dayStore.refresh()
+  // The Todos board may have changed elsewhere: the bar's preview reads it again.
+  if (view.value === 'day') void barActions.loadTodosBoard()
 }
 
 /** From the Day view to the todo's note on its board. */
