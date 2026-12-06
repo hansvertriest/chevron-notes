@@ -23,13 +23,22 @@ export interface Command {
 
 const isCommand = (w: string): w is CommandName => Object.hasOwn(COMMANDS, w)
 
-/** The command typed, or null when the input is text for a note. */
+/** The only command that reads what follows it. */
+const TAKES_ARG: ReadonlySet<CommandName> = new Set(['now'])
+
+/**
+ * The command typed, or null when the input is text for a note. A command
+ * that takes no argument followed by text, like `/next steps for launch`,
+ * is a note, so the text is never swallowed.
+ */
 export function parseCommand(input: string): Command | null {
   const m = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(input)
   if (!m) return null
   const name = m[1]!.toLowerCase()
   if (!isCommand(name)) return null
-  return { name, arg: (m[2] ?? '').trim() }
+  const arg = (m[2] ?? '').trim()
+  if (arg && !TAKES_ARG.has(name)) return null
+  return { name, arg }
 }
 
 /**

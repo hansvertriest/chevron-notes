@@ -14,6 +14,12 @@ describe('parseCommand', () => {
     for (const text of ['/etc/hosts', '/nowhere', '/now/later', '/', '/ now', 'now', 'TODO: /now', '/toString', '/constructor'])
       expect(parseCommand(text)).toBeNull()
   })
+
+  it('leaves text after a command that takes no argument as a note', () => {
+    for (const text of ['/next steps for launch', '/done with the draft', '/stop the press', '/today was good', '/wrap up gifts'])
+      expect(parseCommand(text)).toBeNull()
+    expect(parseCommand('/next  ')).toEqual({ name: 'next', arg: '' })
+  })
 })
 
 describe('commandSuggestions', () => {
