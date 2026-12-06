@@ -247,16 +247,37 @@ describe('plan tokens on TODO: nodes', () => {
     expect(plan('/etc/hosts @home')).toMatchObject({ text: '/etc/hosts @home', ref: false })
   })
 
-  it('never reads @ and a digit as a note reference', () => {
+  it('reads a node that is only a time as text, and any other @ as a reference', () => {
     expect(plan('@10:30')).toMatchObject({ text: '@10:30', ref: false })
+    expect(plan('@9.30')).toMatchObject({ text: '@9.30', ref: false })
     expect(plan('@perf')).toMatchObject({ text: 'perf', ref: true })
+    expect(plan('@2024 roadmap')).toMatchObject({ text: '2024 roadmap', ref: true })
+    expect(parseChain('idea -> @2024 roadmap')[2]).toMatchObject({ text: '2024 roadmap', ref: true })
+    expect(plan('TODO: @3D printer ~1h')).toMatchObject({ text: '3D printer', ref: true, labels: ['todo'], plan: { estimate: 60 } })
+  })
+
+  it('takes only real times and estimates as tokens', () => {
+    expect(plan('TODO: Call @0612345678')).toMatchObject({ text: 'Call @0612345678' })
+    expect(plan('TODO: Call @0612345678')).not.toHaveProperty('plan')
+    expect(plan('TODO: x ~5')).toMatchObject({ text: 'x ~5' })
+    expect(plan('TODO: x ~5')).not.toHaveProperty('plan')
+    expect(plan('TODO: x @11')).not.toHaveProperty('plan')
+    expect(plan('TODO: x ~5mins')).not.toHaveProperty('plan')
+    expect(plan('TODO: Call ~5m @0612345678')).not.toHaveProperty('plan')
+  })
+
+  it('allows ? and . after the last token', () => {
+    expect(plan('TODO: x ~15m?')).toMatchObject({ text: 'x', labels: ['question', 'todo'], plan: { estimate: 15 } })
+    expect(plan('TODO: Call mom @9.30.')).toMatchObject({ text: 'Call mom', labels: ['todo'], plan: { at: 570 } })
+    expect(plan('TODO: x ~1h @10:00?')).toMatchObject({ text: 'x', labels: ['question', 'todo'], plan: { estimate: 60, at: 600 } })
+    expect(plan('TODO: Done.')).toMatchObject({ text: 'Done.', labels: ['todo'] })
+    expect(plan('TODO: wait ~5.')).toMatchObject({ text: 'wait ~5.' })
   })
 
   it('reports times that are not on a clock and broken estimates', () => {
     expect(plan('TODO: x @25:00').plan).toEqual({ error: 'There is no 25:00 on a clock.' })
     expect(plan('TODO: x @10:75').plan?.error).toBe('There is no 10:75 on a clock.')
-    expect(plan('TODO: x @11').plan?.error).toMatch(/not a time/)
-    expect(plan('TODO: x ~5').plan?.error).toMatch(/not an estimate/)
+    expect(plan('TODO: x ~1h75').plan?.error).toMatch(/not an estimate/)
     expect(plan('TODO: x ~0m').plan?.error).toMatch(/at least a minute/)
     expect(plan('TODO: x ~25h').plan?.error).toMatch(/24h at most/)
     expect(plan('TODO: x ~5m ~10m').plan?.error).toMatch(/one estimate/)
@@ -289,8 +310,15 @@ describe('resolveChain with plan tokens', () => {
 describe('completion after @ and a digit', () => {
   it('suggests no notes for a time', () => {
     const board = boardWith('10 things')
-    expect(completionContext(board, 'TODO: x @1')).toBeNull()
     expect(completionContext(board, 'TODO: x @10:')).toBeNull()
+    expect(completionContext(board, 'TODO: x @9.3')).toBeNull()
     expect(completionContext(board, 'TODO: x @b')).toMatchObject({ kind: 'note', query: 'b' })
+  })
+
+  it('still suggests notes that start with a digit', () => {
+    const board = boardWith('2024 roadmap', '3D printer')
+    expect(completionContext(board, 'TODO: x @1')).toMatchObject({ kind: 'note', query: '1' })
+    expect(completionContext(board, 'idea -> @2024 ro')).toMatchObject({ kind: 'note', query: '2024 ro' })
+    expect(completionContext(board, 'TODO: @3D')).toMatchObject({ kind: 'note', query: '3D' })
   })
 })

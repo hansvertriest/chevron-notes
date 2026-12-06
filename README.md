@@ -30,8 +30,10 @@ TODO: @better logging ~1h
 
 - At the end of a `TODO:` note, `~30m`, `~1h`, `~1h30` or `~1.5h` sets its
   estimate, and `@11:00` (or `@9.30`, 24-hour clock) plans a block today at
-  that time, as long as the estimate (30 minutes without one). Anywhere else
-  they are plain text, and `@` followed by a digit never links a note.
+  that time, as long as the estimate (30 minutes without one). A `?` or `.`
+  may follow them (`TODO: x ~15m?` is a question). Anywhere else they are
+  plain text, and so is `~5` or `@0612345678`. Only a bare time like `@10:30`
+  is not a note link: `-> @2024 roadmap` links a note.
 - A todo with `~` or `@time` is added to today's plan. The bar shows it as
   chips (`~20m` `11:00–11:20` `today`), and a time like `@25:00` as a red chip.
 - `TODO: @note` makes an existing note a todo; `-> @note` links to a note, as

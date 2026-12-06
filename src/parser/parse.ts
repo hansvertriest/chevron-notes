@@ -15,8 +15,12 @@ import { DAY_MINUTES, splitLabels, type Label } from '../domain'
  *   estimate = "~" ( N "m" | N "h" ( N "m"? )? | N "." N "h" )     ~30m ~1h ~1h30 ~1h30m ~1.5h
  *   time     = "@" H ( ":" | "." ) MM                               @11:00 @9.30 (24-hour clock)
  *
+ * A `?` or `.` may follow the last token: `TODO: x ~15m?` is a question with an estimate.
+ * Anything else that starts with `~` or `@` and a digit (`~5`, `@0612345678`) stays text.
+ *
  * Anywhere else they are plain text, so existing notes keep their meaning.
- * An `@` followed by a digit is never a note reference.
+ * A node whose whole text is a time (`@10:30`) is not a note reference;
+ * any other `@` is, so `@2024 roadmap` and `@3D printer` link notes.
  */
 
 export interface Span {
@@ -57,8 +61,12 @@ export type Segment = NodeSegment | RelationSegment
 
 const RELATION_TOKEN = /\s+(\/)?-([a-z][a-z0-9_-]*)?>\s*/gi
 
-/** `~` or `@` followed by a digit, at the end of the text, after a space. */
-const PLAN_TOKEN = /\s+([~@]\d\S*)\s*$/
+/** A time (`@11:00`) or an estimate (`~30m`, `~1h30`, `~1.5h`) at the end of the text, after a space. */
+const PLAN_TOKEN = /\s+(@\d{1,2}[:.]\d{2}|~\d+(?:\.\d+)?h(?:\d+m?)?|~\d+m)\s*$/i
+/** `?` and `.` after the last plan token. */
+const TRAILING_PUNCT = /[?.]+\s*$/
+/** A node that is nothing but a time, such as `@10:30`. */
+const TIME_ONLY = /^@\d{1,2}[:.]\d{2}$/
 const TODO_START = /^\s*todo:/i
 
 /** `30m`, `1h`, `1h30`, `1h30m` or `1.5h` in minutes; null when it isn't one of those. */
@@ -102,7 +110,8 @@ function readToken(token: string, plan: NodePlan) {
 function splitPlan(raw: string): { rest: string; plan?: NodePlan } {
   if (!TODO_START.test(raw)) return { rest: raw }
   const tokens: string[] = []
-  let rest = raw
+  const punct = TRAILING_PUNCT.exec(raw)
+  let rest = punct ? raw.slice(0, punct.index) : raw
   for (let m = PLAN_TOKEN.exec(rest); m; m = PLAN_TOKEN.exec(rest)) {
     tokens.unshift(m[1]!)
     rest = rest.slice(0, m.index)
@@ -110,13 +119,14 @@ function splitPlan(raw: string): { rest: string; plan?: NodePlan } {
   if (!tokens.length) return { rest: raw }
   const plan: NodePlan = {}
   for (const t of tokens) readToken(t, plan)
-  return { rest, plan }
+  // A `?` after the tokens still makes a question; a `.` just ends the sentence.
+  return { rest: punct?.[0].includes('?') ? `${rest}?` : rest, plan }
 }
 
 function nodeSegment(input: string, start: number, end: number): NodeSegment {
   const { rest, plan } = splitPlan(input.slice(start, end))
   const { text, labels } = splitLabels(rest)
-  const ref = text.startsWith('@') && !/^@\d/.test(text)
+  const ref = text.startsWith('@') && !TIME_ONLY.test(text)
   return { kind: 'node', text: ref ? text.slice(1).trim() : text, ref, labels, ...(plan ? { plan } : {}), start, end }
 }
 
