@@ -546,16 +546,18 @@ describe('dayStore: the timer', () => {
     expect(day.running.value).toBeUndefined()
   })
 
-  it('/now finds today’s todos first, then the backlog, and an @note on the open board', async () => {
+  it('/now ranks today and the backlog by match, today breaking ties, and finds an @note on the open board', async () => {
     const ctx = clockAt(2026, 12, 5, 9)
     const { day, boards, boardRepo } = await setup(ctx)
     const work = await storeBoard(boardRepo, ctx, 'Work', ['TODO: Review PR', 'TODO: Improve sprint', 'better logging'])
     await boards.load(work.board.id)
     await day.load()
     day.addToday(work.refs[1]!)
-    // "pr" is in both, but today's item wins.
-    expect(day.findTodo('pr')).toEqual({ ref: work.refs[1], text: 'Improve sprint' })
+    // "pr" starts a word in the backlog's "Review PR", but is only inside today's "Improve sprint".
+    expect(day.findTodo('pr')).toEqual({ ref: work.refs[0], text: 'Review PR' })
     expect(day.findTodo('review')).toEqual({ ref: work.refs[0], text: 'Review PR' })
+    // An equal match: today's wins.
+    expect(day.findTodo('e')).toEqual({ ref: work.refs[1], text: 'Improve sprint' })
     expect(day.findTodo('nothing like it')).toMatch(/No open todo/)
     expect(day.findTodo('better logging', true)).toMatch(/isn’t a todo/)
     expect(await day.startMatching('Review PR', true)).toBeNull()

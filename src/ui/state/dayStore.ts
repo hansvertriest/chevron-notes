@@ -613,9 +613,9 @@ export function createDayStore(
   }
 
   /**
-   * The todo `/now query` means: today's open items first, then the backlog;
-   * within each, the best match (whole text, then start, then a word's start,
-   * then anywhere), shorter texts first. `@text` names a note on the open
+   * The todo `/now query` means: the best match across today's open items
+   * and the backlog (whole text, then start, then a word's start, then
+   * anywhere); among equal matches today's first, then shorter texts. `@text` names a note on the open
    * board, where `@` looks.
    */
   function findTodo(query: string, note = false): { ref: TodoRef; text: string } | string {
@@ -636,15 +636,15 @@ export function createDayStore(
       if (new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(t)) return 2
       return t.includes(q) ? 3 : -1
     }
-    const best = <T extends { text: string }>(xs: T[]) =>
-      xs
-        .map((x) => ({ x, s: score(x.text) }))
-        .filter((m) => m.s >= 0)
-        .sort((a, b) => a.s - b.s || a.x.text.length - b.x.text.length)[0]?.x
-    const today = best((plan.value?.items ?? []).filter((i) => itemState(i) === 'open'))
-    if (today) return { ref: today.ref, text: today.text }
-    const later = best(backlog.value.flatMap((g) => g.entries))
-    if (later) return { ref: later.ref, text: later.text }
+    const candidates = [
+      ...(plan.value?.items ?? []).filter((i) => itemState(i) === 'open').map((i) => ({ ref: i.ref, text: i.text, later: 1 })),
+      ...backlog.value.flatMap((g) => g.entries).map((e) => ({ ref: e.ref, text: e.text, later: 2 })),
+    ]
+    const found = candidates
+      .map((x) => ({ x, s: score(x.text) }))
+      .filter((m) => m.s >= 0)
+      .sort((a, b) => a.s - b.s || a.x.later - b.x.later || a.x.text.length - b.x.text.length)[0]?.x
+    if (found) return { ref: found.ref, text: found.text }
     return `No open todo matches “${query}”.`
   }
 
