@@ -2,7 +2,7 @@
 import { computed, provide, ref, watch } from 'vue'
 import { formatDuration, type TodoRef } from '../../domain'
 import { useDayStore } from '../state/dayStore'
-import { useClock } from '../state/useClock'
+import { onDateChange, useClock } from '../state/useClock'
 import { useMediaQuery } from '../viewport'
 import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
@@ -20,6 +20,9 @@ const emit = defineEmits<{ show: [ref: TodoRef] }>()
 
 const day = useDayStore()
 const now = useClock()
+// Past midnight with the app still open: today is a new day (yesterday's
+// unsaved changes are saved first, then carried over).
+onDateChange(now, () => void day.refresh())
 const tablet = useMediaQuery('(max-width: 899px)')
 const phone = useMediaQuery('(max-width: 639px)')
 const drawerOpen = ref(false)

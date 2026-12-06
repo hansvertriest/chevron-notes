@@ -1,4 +1,5 @@
-import { onBeforeUnmount, shallowRef, type Ref } from 'vue'
+import { onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
+import { localDate, type LocalDate } from '../../domain'
 
 /**
  * The current time, ticking every `everyMs` while the component lives, and
@@ -16,4 +17,17 @@ export function useClock(everyMs = 30_000): Ref<Date> {
     document.removeEventListener('visibilitychange', onVisible)
   })
   return now
+}
+
+/**
+ * Calls `onNewDay` when the clock's local date changes (midnight while the
+ * app stays open), not on every tick. Returns the watch's stop handle.
+ */
+export function onDateChange(now: Readonly<Ref<Date>>, onNewDay: (date: LocalDate) => void) {
+  return watch(
+    () => localDate(now.value),
+    (date, before) => {
+      if (date !== before) onNewDay(date)
+    },
+  )
 }
