@@ -34,13 +34,14 @@ function grabItem(e: PointerEvent, item: PlanItem) {
 }
 
 function itemMeta(item: PlanItem) {
+  // ⏱ first, so it is what stays in sight on a narrow card.
   const parts: string[] = []
+  const tracked = day.trackedMinutes(item, props.now)
+  if (tracked > 0 || day.isRunning(item)) parts.push(`⏱ ${formatDuration(tracked)}`)
   const est = day.estimateOf(item.ref)
   if (est) parts.push(`~${formatDuration(est)}`)
   const board = day.boardNameOf(item.ref)
   if (board) parts.push(board)
-  const tracked = day.trackedMinutes(item, props.now)
-  if (tracked > 0 || day.isRunning(item)) parts.push(`⏱ ${formatDuration(tracked)}`)
   return parts.join(' · ')
 }
 
@@ -74,7 +75,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
             <template v-if="day.itemState(i) === 'open'">
               <button v-if="day.isRunning(i)" class="btn s" type="button" title="Stop" aria-label="Stop" @click="day.stop()">■</button>
               <button v-else class="btn s" type="button" title="Start" aria-label="Start" @click="day.start(i.ref)">▶</button>
-              <button class="btn s" type="button" title="Done" @click="day.markDone(i.ref)">✓</button>
+              <button class="btn s" type="button" title="Done" :aria-label="`Done: ${i.text}`" @click="day.markDone(i.ref)">✓</button>
               <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(i.ref)">+slot</button>
             </template>
             <button class="btn s" type="button" title="Take off today" @click="day.remove(i.id)">
@@ -97,7 +98,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
           </span>
           <span class="acts" @pointerdown.stop>
             <button class="btn s" type="button" title="Start (adds it to today)" aria-label="Start" @click="day.start(e.ref)">▶</button>
-            <button class="btn s" type="button" title="Done" @click="day.markDone(e.ref)">✓</button>
+            <button class="btn s" type="button" title="Done" :aria-label="`Done: ${e.text}`" @click="day.markDone(e.ref)">✓</button>
             <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(e.ref)">+slot</button>
           </span>
         </div>
@@ -182,9 +183,8 @@ onBeforeUnmount(() => drag.setBacklog(null))
 }
 .meta {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Wraps rather than hiding ⏱ or the board on a narrow card. */
+  overflow-wrap: anywhere;
 }
 .car {
   margin-right: 6px;

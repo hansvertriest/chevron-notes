@@ -26,9 +26,13 @@ const emit = defineEmits<{
   show: []
 }>()
 
+/** Under this many minutes a block has room for one line only: ⏱ moves up and the board name goes. */
+const SHORT_MINUTES = 30
+const short = computed(() => props.block.minutes < SHORT_MINUTES)
+
 const meta = computed(() => {
   const parts = [formatSpan(props.block.start, props.block.minutes)]
-  if (props.boardName) parts.push(props.boardName)
+  if (props.boardName && !short.value) parts.push(props.boardName)
   if (props.estimate && props.estimate !== props.block.minutes) parts.push(`~${formatDuration(props.estimate)}`)
   return parts.join(' · ')
 })
@@ -39,16 +43,17 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
   <div
     class="blk"
     :class="[state, { dragging, running }]"
-    :title="`${item.text} · ${meta}${trackedText ? ` · ${trackedText}` : ''}`"
+    :title="`${item.text} · ${meta}${short && boardName ? ` · ${boardName}` : ''}${trackedText ? ` · ${trackedText}` : ''}`"
     @pointerdown="emit('grab', $event, 'move')"
   >
     <div class="head">
       <span class="bt">{{ state === 'done' ? '✓ ' : '' }}{{ item.text }}</span>
+      <span v-if="short && trackedText && state !== 'deleted'" class="tr up">{{ trackedText }}</span>
       <span class="acts" @pointerdown.stop>
         <template v-if="state === 'open'">
           <button v-if="running" class="ic" type="button" title="Stop" aria-label="Stop" @click="emit('stop')">■</button>
           <button v-else class="ic" type="button" title="Start" aria-label="Start" @click="emit('start')">▶</button>
-          <button class="ic" type="button" title="Done" @click="emit('done')">✓</button>
+          <button class="ic" type="button" title="Done" :aria-label="`Done: ${item.text}`" @click="emit('done')">✓</button>
         </template>
         <button v-if="state === 'deleted'" class="ic" type="button" title="Remove from today" @click="emit('remove')">✕</button>
         <button v-else class="ic" type="button" title="Unplan (back to the backlog)" @click="emit('unplan')">↩</button>
@@ -57,7 +62,7 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
     <div class="bm">
       <span v-if="state === 'deleted'" class="tag">note deleted</span>
       <template v-else>
-        <span v-if="trackedText" class="tr">{{ trackedText }}</span>
+        <span v-if="trackedText && !short" class="tr">{{ trackedText }}</span>
         <button class="lnk" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
       </template>
     </div>
@@ -105,6 +110,12 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
 .tr {
   margin-right: 6px;
   color: var(--accent);
+}
+.tr.up {
+  flex: none;
+  margin: 0;
+  font: 10.5px var(--mono);
+  line-height: 18px;
 }
 .blk.done {
   border-left-color: var(--positive);
