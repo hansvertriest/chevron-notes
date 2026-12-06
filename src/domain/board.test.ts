@@ -285,3 +285,35 @@ describe('setNoteEstimate', () => {
     expect(() => setNoteEstimate(b, 'nope', 10)).toThrow(DomainError)
   })
 })
+
+describe('applyChain with estimates', () => {
+  it('writes the estimate to new and existing notes, and keeps it when a chain has none', () => {
+    const { ctx, board: b0 } = fresh()
+    const r1 = applyChain(b0, { nodes: [{ kind: 'new', text: 'Review PR', labels: ['todo'], estimate: 20 }], links: [] }, ctx)
+    expect(r1.board.notes[0]).toMatchObject({ text: 'Review PR', labels: ['todo'], estimate: 20 })
+    const id = r1.createdNoteIds[0]!
+    const r2 = applyChain(r1.board, { nodes: [{ kind: 'existing', id, estimate: 45 }, { kind: 'new', text: 'x' }], links: [{ typeId: PLAIN_TYPE_ID, canonical: true }] }, ctx)
+    expect(r2.board.notes[0]!.estimate).toBe(45)
+    expect(r2.board.notes[1]).not.toHaveProperty('estimate')
+    // The same text again, with no estimate: the estimate stays.
+    const r3 = applyChain(r2.board, { nodes: [{ kind: 'new', text: 'review pr', labels: ['todo'] }], links: [] }, ctx)
+    expect(r3.board.notes[0]!.estimate).toBe(45)
+    // The same text with one: it is replaced.
+    const r4 = applyChain(r3.board, { nodes: [{ kind: 'new', text: 'review pr', estimate: 10 }], links: [] }, ctx)
+    expect(r4.board.notes[0]!.estimate).toBe(10)
+    expect(r4.createdNoteIds).toEqual([])
+  })
+
+  it('returns the note of every node, in order', () => {
+    const { ctx, board: b0 } = fresh()
+    const { board, createdNoteIds } = applyChain(b0, { nodes: chain('a'), links: [] }, ctx)
+    const r = applyChain(board, { nodes: chain('b', { id: createdNoteIds[0]! }, 'B'), links: [{ typeId: PLAIN_TYPE_ID, canonical: true }, { typeId: PLAIN_TYPE_ID, canonical: true }] }, ctx)
+    expect(r.nodeIds).toEqual([r.createdNoteIds[0], createdNoteIds[0], r.createdNoteIds[0]])
+  })
+
+  it('refuses an estimate that is not whole minutes above zero', () => {
+    const { ctx, board } = fresh()
+    expect(() => applyChain(board, { nodes: [{ kind: 'new', text: 'a', estimate: 0 }], links: [] }, ctx)).toThrow(DomainError)
+    expect(() => applyChain(board, { nodes: [{ kind: 'new', text: 'a', estimate: 1.5 }], links: [] }, ctx)).toThrow(DomainError)
+  })
+})

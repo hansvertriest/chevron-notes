@@ -81,10 +81,14 @@ export function relationsOf(board: Board, noteId: NoteId): Relation[] {
 
 /* ---------- adding a chain ---------- */
 
-/** `labels` are added to the note; a chain never removes a label from an existing note. */
+/**
+ * `labels` are added to the note; a chain never removes a label from an
+ * existing note. `estimate` (minutes, from `~30m`) replaces the note's
+ * estimate; without one the note keeps the estimate it has.
+ */
 export type ChainNode =
-  | { kind: 'existing'; id: NoteId; labels?: Label[] }
-  | { kind: 'new'; text: string; labels?: Label[] }
+  | { kind: 'existing'; id: NoteId; labels?: Label[]; estimate?: number }
+  | { kind: 'new'; text: string; labels?: Label[]; estimate?: number }
 
 /**
  * The label rules: text that starts with `TODO:` is a todo and text that ends
@@ -120,6 +124,8 @@ export interface ChainPlan {
 
 export interface ChainResult {
   board: Board
+  /** The note of each node in the plan, in the same order. */
+  nodeIds: NoteId[]
   createdNoteIds: NoteId[]
   createdRelationIds: RelationId[]
   /** Every note the chain mentions, new or existing. */
@@ -137,27 +143,43 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
   const createdNoteIds: NoteId[] = []
   const createdRelationIds: RelationId[] = []
 
-  const addLabels = (id: NoteId, labels: Label[] = []) => {
+  /** Adds the node's labels and sets its estimate, on an existing note. */
+  const update = (id: NoteId, node: ChainNode) => {
     const i = notes.findIndex((n) => n.id === id)
-    if (i >= 0 && labels.some((l) => !notes[i]!.labels?.includes(l)))
+    if (i < 0) return
+    const labels = node.labels ?? []
+    if (labels.some((l) => !notes[i]!.labels?.includes(l)))
       notes[i] = { ...notes[i]!, labels: mergeLabels(notes[i]!.labels, labels) }
+    if (node.estimate !== undefined && notes[i]!.estimate !== node.estimate)
+      notes[i] = { ...notes[i]!, estimate: node.estimate }
+  }
+
+  for (const node of plan.nodes) {
+    if (node.estimate !== undefined && !(Number.isInteger(node.estimate) && node.estimate > 0))
+      throw new DomainError('An estimate is a whole number of minutes above zero.')
   }
 
   const ids = plan.nodes.map((node) => {
     if (node.kind === 'existing') {
       if (!notes.some((n) => n.id === node.id)) throw new DomainError('That note no longer exists.')
-      addLabels(node.id, node.labels)
+      update(node.id, node)
       return node.id
     }
     const text = node.text.trim()
     if (!text) throw new DomainError('A note needs some text.')
     const same = notes.find((n) => norm(n.text) === norm(text))
     if (same) {
-      addLabels(same.id, node.labels)
+      update(same.id, node)
       return same.id
     }
     const labels = mergeLabels(node.labels)
-    const note: Note = { id: ctx.newId(), text, createdAt: now, ...(labels.length ? { labels } : {}) }
+    const note: Note = {
+      id: ctx.newId(),
+      text,
+      createdAt: now,
+      ...(labels.length ? { labels } : {}),
+      ...(node.estimate !== undefined ? { estimate: node.estimate } : {}),
+    }
     notes.push(note)
     createdNoteIds.push(note.id)
     return note.id
@@ -178,6 +200,7 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
 
   return {
     board: { ...board, notes, relations },
+    nodeIds: ids,
     createdNoteIds,
     createdRelationIds,
     chainNoteIds: [...new Set(ids)],
