@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import {
   DomainError,
+  formatDuration,
   LABELS,
   nameFrom,
   noteById,
@@ -13,6 +14,7 @@ import {
   type RelationId,
 } from '../../domain'
 import type { Point } from '../../layout'
+import { parseEstimate } from '../../parser'
 import { LABEL_TEXT } from '../labels'
 import { useBoardStore } from '../state/boardStore'
 import { hasFinePointer } from '../viewport'
@@ -51,13 +53,28 @@ const relations = computed(() =>
 
 const text = ref(note.value?.text ?? '')
 const labels = ref<Label[]>([...(note.value?.labels ?? [])])
+const estimate = ref(note.value?.estimate !== undefined ? formatDuration(note.value.estimate) : '')
 const error = ref<string | null>(null)
 const armed = ref(false)
 const textInput = ref<HTMLInputElement>()
 const deleteButton = ref<HTMLButtonElement>()
 
+/** The estimate field in minutes: undefined when empty, null when it can't be read. */
+function readEstimate(): number | undefined | null {
+  const raw = estimate.value.trim().replace(/^~/, '')
+  if (!raw) return undefined
+  const m = parseEstimate(raw)
+  return m !== null && m > 0 ? m : null
+}
+
 function save() {
+  const minutes = readEstimate()
+  if (minutes === null) {
+    error.value = `“${estimate.value.trim()}” is not an estimate: try 30m, 1h or 1h30.`
+    return
+  }
   try {
+    if (minutes !== note.value?.estimate) store.setNoteEstimate(props.noteId, minutes)
     // Same rules as the bar: TODO: and a trailing ? add their label and aren't kept in the text.
     const split = splitLabels(text.value)
     const next = LABELS.filter((l) => labels.value.includes(l) || split.labels.includes(l))
@@ -82,7 +99,8 @@ function remove() {
 }
 
 function onKey(e: KeyboardEvent) {
-  const inText = e.target === textInput.value
+  // The text and the estimate: Backspace there edits, it doesn't delete the note.
+  const inText = e.target instanceof HTMLInputElement && e.target.type !== 'checkbox'
   if (e.key === 'Escape') emit('close', false)
   else if (e.key === 'Enter' && inText) save()
   else if ((e.key === 'Backspace' || e.key === 'Delete') && (!inText || e.metaKey || e.ctrlKey)) remove()
@@ -108,6 +126,19 @@ onMounted(() => {
     <label v-for="l in LABELS" :key="l" class="q">
       <input v-model="labels" type="checkbox" :value="l" /> {{ LABEL_TEXT[l].name }}
       <span class="hint">{{ LABEL_TEXT[l].hint }}</span>
+    </label>
+    <label class="est">
+      Estimate
+      <input
+        v-model="estimate"
+        aria-label="Estimate"
+        placeholder="30m, 1h30"
+        inputmode="text"
+        autocomplete="off"
+        spellcheck="false"
+        @input="error = null"
+      />
+      <span class="hint">how long it takes as a todo</span>
     </label>
     <div v-if="error" class="msg">{{ error }}</div>
     <div v-if="relations.length" class="rels">
@@ -162,6 +193,19 @@ onMounted(() => {
   accent-color: var(--question);
 }
 .q .hint {
+  color: var(--muted);
+}
+.est {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.est input {
+  width: 7em;
+  font-family: var(--mono);
+}
+.est .hint {
   color: var(--muted);
 }
 .none {
