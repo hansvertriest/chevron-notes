@@ -76,7 +76,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
               <button v-if="day.isRunning(i)" class="btn s" type="button" title="Stop" aria-label="Stop" @click="day.stop()">■</button>
               <button v-else class="btn s" type="button" title="Start" aria-label="Start" @click="day.start(i.ref)">▶</button>
               <button class="btn s" type="button" title="Done" :aria-label="`Done: ${i.text}`" @click="day.markDone(i.ref)">✓</button>
-              <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(i.ref)">+slot</button>
+              <button class="btn s" type="button" title="Plan in the next free slot (the keyboard way to plan; or type @11:00 in the bar)" @click="day.planNext(i.ref)">+slot</button>
             </template>
             <button class="btn s" type="button" title="Take off today" @click="day.remove(i.id)">
               {{ day.itemState(i) === 'deleted' ? 'Remove' : '✕' }}
@@ -99,7 +99,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
           <span class="acts" @pointerdown.stop>
             <button class="btn s" type="button" title="Start (adds it to today)" aria-label="Start" @click="day.start(e.ref)">▶</button>
             <button class="btn s" type="button" title="Done" :aria-label="`Done: ${e.text}`" @click="day.markDone(e.ref)">✓</button>
-            <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(e.ref)">+slot</button>
+            <button class="btn s" type="button" title="Plan in the next free slot (the keyboard way to plan; or type @11:00 in the bar)" @click="day.planNext(e.ref)">+slot</button>
           </span>
         </div>
       </div>

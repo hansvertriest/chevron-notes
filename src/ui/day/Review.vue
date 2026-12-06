@@ -348,6 +348,21 @@ function meta(s: ItemSummary) {
   font-weight: 600;
 }
 
+/* Touch (the iPad too): buttons and toggles big enough for a finger. */
+@media (pointer: coarse) {
+  .btn.s {
+    min-height: 36px;
+    padding: 4px 12px;
+  }
+  .carry {
+    min-height: 40px;
+  }
+  .carry input {
+    width: 22px;
+    height: 22px;
+  }
+}
+
 /* Tablet: the day-total tile gets its own row. */
 @media (max-width: 899px) {
   .tiles {

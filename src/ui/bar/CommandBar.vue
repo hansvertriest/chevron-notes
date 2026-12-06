@@ -425,6 +425,8 @@ defineExpose({ focus })
         <span><kbd>␣-</kbd> relation</span>
         <span><kbd>~30m</kbd> <kbd>@11:00</kbd> after TODO:</span>
         <span><kbd>/now</kbd> <kbd>/done</kbd> timer</span>
+        <span><kbd>/wrap</kbd> review</span>
+        <span><kbd>Alt+D</kbd> canvas / day</span>
         <span><kbd>Tab</kbd> pick / go to notes</span>
         <span><kbd>Esc</kbd> close</span>
         <span><kbd>/</kbd> back to bar</span>
