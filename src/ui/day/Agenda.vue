@@ -91,6 +91,7 @@ function sub(i: PlanItem) {
         <template v-if="day.itemState(i) === 'open'">
           <button class="btn s" type="button" title="Done" @click="day.markDone(i.ref)">✓</button>
           <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(i.ref)">+slot</button>
+          <button class="btn s" type="button" title="Take off today (back to the backlog)" aria-label="Take off today" @click="day.remove(i.id)">✕</button>
         </template>
         <button v-else-if="day.itemState(i) === 'deleted'" class="btn s" type="button" @click="day.remove(i.id)">Remove</button>
         <span v-else class="ok">✓</span>
