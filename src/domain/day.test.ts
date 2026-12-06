@@ -15,6 +15,7 @@ import {
   moveBlock,
   nextFreeSlot,
   nextItem,
+  fitBlock,
   planBlock,
   reconcile,
   refreshText,
@@ -90,6 +91,13 @@ describe('adding and planning', () => {
     plan = refreshText(plan, ref('a'), 'Renamed')
     expect(itemByRef(plan, ref('a'))!.text).toBe('Renamed')
     expect(plan.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carry: true, priorMinutes: 0 })
+  })
+
+  it('fitBlock gives the block as saved, so the bar can show it first', () => {
+    // `~1h @23:30` is saved as 23:00–24:00, and `~5m @9:00` as 15 minutes.
+    expect(fitBlock(23 * 60 + 30, 60)).toEqual({ start: 23 * 60, minutes: 60 })
+    expect(fitBlock(9 * 60, 5)).toEqual({ start: 9 * 60, minutes: 15 })
+    expect(fitBlock(11 * 60 + 10, 20)).toEqual({ start: 11 * 60 + 10, minutes: 20 })
   })
 
   it('keeps a block inside the day, at least 15 minutes long', () => {

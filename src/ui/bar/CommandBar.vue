@@ -4,8 +4,8 @@ import {
   DEFAULT_BLOCK_MINUTES,
   DomainError,
   formatDuration,
+  fitBlock,
   formatSpan,
-  MIN_BLOCK_MINUTES,
   relationsOf,
   type ChainResult,
   type Note,
@@ -118,8 +118,9 @@ const planChips = computed<PlanChip[][]>(() =>
     const estimate = p.plan?.estimate ?? note?.estimate
     if (estimate !== undefined) chips.push({ kind: 'est', text: `~${formatDuration(estimate)}` })
     if (p.plan?.at !== undefined) {
-      const minutes = Math.max(MIN_BLOCK_MINUTES, estimate ?? DEFAULT_BLOCK_MINUTES)
-      chips.push({ kind: 'time', text: formatSpan(p.plan.at, minutes) })
+      // The block as it will be saved: at least 15 minutes, and inside the day.
+      const block = fitBlock(p.plan.at, estimate ?? DEFAULT_BLOCK_MINUTES)
+      chips.push({ kind: 'time', text: formatSpan(block.start, block.minutes) })
     }
     chips.push({ kind: 'day', text: 'today' })
     return chips

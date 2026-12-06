@@ -232,7 +232,7 @@ const blockLength = (m: number) => Math.min(DAY_MINUTES, Math.max(MIN_BLOCK_MINU
  * as given (a typed `@11:10` stays 11:10): snapping to the 15-minute grid
  * belongs to dragging and resizing, which do it in `ui/day/dragPlan.ts`.
  */
-function fitBlock(start: number, minutes: number): Block {
+export function fitBlock(start: number, minutes: number): Block {
   const length = blockLength(minutes)
   return { start: Math.min(Math.max(0, start), DAY_MINUTES - length), minutes: length }
 }
