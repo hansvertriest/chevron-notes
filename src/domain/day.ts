@@ -319,6 +319,29 @@ export function stopRunning(plan: DayPlan, ctx: Context): DayPlan {
   return closeRunning(plan, ctx.now())
 }
 
+/**
+ * `fetched`, the plan as stored, has a session running that `plan` lacks:
+ * another device started it while `plan` had changes of its own. It is added
+ * to `plan` (with its item, when `plan` doesn't have it) so it is never lost.
+ * Of two running sessions the later goes on and the earlier ends where the
+ * later starts. A todo done here gets it closed at once.
+ */
+export function keepRunning(plan: DayPlan, fetched: DayPlan, ctx: Context): DayPlan {
+  const theirs = runningItem(fetched)
+  const session = theirs?.sessions.find((s) => s.end === null)
+  if (!theirs || !session) return plan
+  const mine = itemByRef(plan, theirs.ref)
+  if (mine?.sessions.some((s) => s.start === session.start)) return plan
+  const ourStart = runningItem(plan)?.sessions.find((s) => s.end === null)?.start
+  const added = addItem(plan, theirs.ref, theirs.text, ctx)
+  const id = itemByRef(added, theirs.ref)!.id
+  const endAt = mine?.doneAt ?? (ourStart && Date.parse(ourStart) >= Date.parse(session.start) ? ourStart : null)
+  if (endAt) {
+    return mapItem(added, id, (i) => ({ ...i, sessions: [...i.sessions, { start: session.start, end: closedAt(session.start, endAt) }] }))
+  }
+  return mapItem(closeRunning(added, session.start), id, (i) => ({ ...i, sessions: [...i.sessions, { start: session.start, end: null }] }))
+}
+
 /** Marks an item done, stopping its timer if it runs. */
 export function finishItem(plan: DayPlan, id: string, ctx: Context): DayPlan {
   const item = itemById(plan, id)

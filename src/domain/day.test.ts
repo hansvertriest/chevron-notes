@@ -9,6 +9,7 @@ import {
   endOfDay,
   finishItem,
   isLocalDate,
+  keepRunning,
   itemByRef,
   localDate,
   minuteOfDay,
@@ -388,6 +389,29 @@ describe('midnight', () => {
     plan = closeAtEndOfDay(plan)
     expect(plan.items[0]!.sessions[0]!.end).toBe(endOfDay('2026-12-04').toISOString())
     expect(closeAtEndOfDay(plan)).toBe(plan)
+  })
+
+  it('keeps a session another device started, never dropping it', () => {
+    const { ctx, set } = clock()
+    const base = dayWith(ctx, 'a', 'b')
+    // The other device started b at 9:00; here a was started at 9:10, unsaved.
+    const theirs = startItem(base, 'item2', ctx)
+    set('09:10')
+    const ours = startItem(base, 'item1', ctx)
+    const merged = keepRunning(ours, theirs, ctx)
+    expect(runningItem(merged)?.text).toBe('A')
+    expect(merged.items[1]!.sessions).toEqual([{ start: at('2026-12-05', '09:00'), end: at('2026-12-05', '09:10') }])
+    // Theirs is later: ours ends where it starts.
+    set('09:20')
+    const later = startItem(base, 'item2', ctx)
+    const m2 = keepRunning(ours, later, ctx)
+    expect(runningItem(m2)?.text).toBe('B')
+    expect(m2.items[0]!.sessions).toEqual([{ start: at('2026-12-05', '09:10'), end: at('2026-12-05', '09:20') }])
+    // An item we don't have is added; one we have already changes nothing.
+    const fromOther = startItem(addItem(base, ref('c'), 'C', ctx), 'item3', ctx)
+    expect(runningItem(keepRunning(base, fromOther, ctx))?.text).toBe('C')
+    expect(keepRunning(theirs, theirs, ctx)).toBe(theirs)
+    expect(keepRunning(base, base, ctx)).toBe(base)
   })
 
   it('splits a running session over two days and keeps the timer going', () => {

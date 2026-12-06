@@ -179,14 +179,13 @@ export function createBarActions(
   async function command(cmd: Command): Promise<CommandOutcome> {
     if (cmd.name === 'today') return { error: null, open: 'day' }
     if (cmd.name === 'wrap') return { error: null, open: 'review' }
-    await day.ensureLoaded()
-    if (!day.plan.value) return { error: `Today’s plan isn’t loaded${day.loadError.value ? `: ${day.loadError.value}` : '.'}` }
+    // Each loads today, or fetches it again, before it acts.
     if (cmd.name === 'now') {
       const { query, note } = commandQuery(cmd.arg)
-      return { error: day.startMatching(query, note) }
+      return { error: await day.startMatching(query, note) }
     }
-    if (cmd.name === 'stop') return { error: day.stop() }
-    if (cmd.name === 'next') return { error: day.startNext() }
+    if (cmd.name === 'stop') return { error: await day.stop() }
+    if (cmd.name === 'next') return { error: await day.startNext() }
     return { error: await day.doneAndNext() }
   }
 
