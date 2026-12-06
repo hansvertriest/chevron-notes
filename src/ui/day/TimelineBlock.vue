@@ -48,7 +48,14 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
   >
     <div class="head">
       <span class="bt">{{ state === 'done' ? '✓ ' : '' }}{{ item.text }}</span>
-      <span v-if="short && trackedText && state !== 'deleted'" class="tr up">{{ trackedText }}</span>
+      <!-- A short block has one line: its time and ⏱ sit beside the title instead of on a second line. -->
+      <template v-if="short">
+        <span v-if="state === 'deleted'" class="tag up">deleted</span>
+        <template v-else>
+          <button class="lnk up" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
+          <span v-if="trackedText" class="tr up">{{ trackedText }}</span>
+        </template>
+      </template>
       <span class="acts" @pointerdown.stop>
         <template v-if="state === 'open'">
           <button v-if="running" class="ic" type="button" title="Stop" aria-label="Stop" @click="emit('stop')">■</button>
@@ -59,10 +66,10 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
         <button v-else class="ic" type="button" title="Unplan (back to the backlog)" @click="emit('unplan')">↩</button>
       </span>
     </div>
-    <div class="bm">
+    <div v-if="!short" class="bm">
       <span v-if="state === 'deleted'" class="tag">note deleted</span>
       <template v-else>
-        <span v-if="trackedText && !short" class="tr">{{ trackedText }}</span>
+        <span v-if="trackedText" class="tr">{{ trackedText }}</span>
         <button class="lnk" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
       </template>
     </div>
@@ -111,11 +118,20 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
   margin-right: 6px;
   color: var(--accent);
 }
-.tr.up {
+.up {
   flex: none;
   margin: 0;
   font: 10.5px var(--mono);
   line-height: 18px;
+  white-space: nowrap;
+}
+/* The time gives way first, then the title; ⏱ and the buttons always stay. */
+.lnk.up {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }
 .blk.done {
   border-left-color: var(--positive);
@@ -140,7 +156,7 @@ const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${
 }
 .bt {
   flex: 1;
-  min-width: 0;
+  min-width: 2.5em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
