@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useDayStore } from '../state/dayStore'
+import ReminderNotice from './ReminderNotice.vue'
 
 /**
  * The day's messages, in both views: a passing notice (something failed), a
  * finished todo with Undo for a few seconds, and an alert that stays until
- * it is dismissed (the timer stopped at midnight).
+ * it is dismissed (the timer stopped at midnight). The block-end reminder
+ * comes first.
  */
 
 const NOTICE_MS = 4000
@@ -42,6 +44,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="notices">
+    <ReminderNotice />
     <div v-if="day.alert.value" class="n alert" role="alert">
       <span>{{ day.alert.value }}</span>
       <button class="x" type="button" aria-label="Dismiss" @click="day.alert.value = null">✕</button>

@@ -890,6 +890,13 @@ export function createDayStore(
       )
       reportAsync(actions.setEstimate(item.ref, length), 'Saving the estimate failed')
     },
+    /** Makes a block longer (the reminder's +15m), leaving the todo's estimate alone. */
+    extend(itemId: string, minutes: number) {
+      run((p) => {
+        const block = itemById(p, itemId)?.block
+        return block ? resizeBlock(p, itemId, block.minutes + minutes) : p
+      })
+    },
     unplan(itemId: string) {
       run((p) => unplan(p, itemId))
     },

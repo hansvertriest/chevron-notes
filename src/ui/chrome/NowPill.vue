@@ -189,7 +189,8 @@ const label = computed(() =>
     top: 6px;
     left: calc(50% + 68px);
     transform: none;
-    max-width: calc(50% - 160px);
+    /* Leaves room on the right for 🔔 and the save status. */
+    max-width: calc(50% - 200px);
   }
 }
 @media (min-width: 641px) and (pointer: coarse) {

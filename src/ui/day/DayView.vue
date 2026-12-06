@@ -8,6 +8,7 @@ import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
 import { dayTitle } from './dates'
 import Review from './Review.vue'
+import { useReminders } from './useReminders'
 import Timeline from './Timeline.vue'
 import { createPlanDrag, PLAN_DRAG, useDragHost, type DragPayload, type DropTarget } from './usePlanDrag'
 
@@ -26,6 +27,12 @@ const now = useClock()
 const tablet = useMediaQuery('(max-width: 899px)')
 const phone = useMediaQuery('(max-width: 639px)')
 const drawerOpen = ref(false)
+const reminders = useReminders()
+
+async function toggleNotify() {
+  const why = await reminders.setNotify(!reminders.notifyOn.value)
+  if (why) day.notice.value = why
+}
 
 /** A todo dragged out of the drawer onto the timeline: the drawer slides away so it doesn't cover it. */
 const drawerAway = ref(false)
@@ -118,6 +125,19 @@ const summary = computed(() => {
         {{ review ? '← Plan' : 'Review' }}
       </button>
       <span class="sp"></span>
+      <!-- Only where the browser can notify: never on the iPad over LAN HTTP, where the in-app notice is the reminder. -->
+      <button
+        v-if="reminders.notifySupported"
+        class="btn notify"
+        type="button"
+        :class="{ on: reminders.notifyOn.value }"
+        :aria-pressed="reminders.notifyOn.value"
+        :title="reminders.notifyOn.value ? 'Notify me when a block ends, also while this tab is hidden: on' : 'Notify me when a block ends, also while this tab is hidden'"
+        :aria-label="'Notify me when a block ends'"
+        @click="toggleNotify"
+      >
+        {{ reminders.notifyOn.value ? '🔔' : '🔕' }}
+      </button>
       <span v-if="day.saveState.value === 'failed'" class="bad">
         Not saved
         <button class="btn s" type="button" @click="day.retrySave">Retry</button>
@@ -212,8 +232,14 @@ const summary = computed(() => {
 .review-toggle {
   min-height: 30px;
 }
+.notify {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 2px 6px;
+}
 .drawer-toggle.on,
-.review-toggle.on {
+.review-toggle.on,
+.notify.on {
   border-color: var(--accent);
   color: var(--accent);
 }

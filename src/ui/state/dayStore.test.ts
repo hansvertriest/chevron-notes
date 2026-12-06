@@ -154,6 +154,22 @@ describe('dayStore', () => {
     expect(day.plan.value!.items[2]!.block?.start).toBe(645)
   })
 
+  it('extends a block for the reminder’s +15m without touching the estimate', async () => {
+    const ctx = clockAt(2026, 12, 5, 9, 50)
+    const { day, boards, boardRepo } = await setup(ctx)
+    const { board, refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+    await boards.load(board.id)
+    await day.load()
+    day.planAt(refs[0]!, 600)
+    const a = () => day.plan.value!.items[0]!
+    day.extend(a().id, 15)
+    expect(a().block).toEqual({ start: 600, minutes: 45 })
+    expect(boards.board.value.notes[0]!.estimate).toBeUndefined()
+    day.unplan(a().id)
+    day.extend(a().id, 15) // unplanned: nothing to extend
+    expect(a().block).toBeNull()
+  })
+
   it('queues saves and retries a failed one', async () => {
     const ctx = clockAt(2026, 12, 5)
     const { day, dayRepo, boardRepo } = await setup(ctx)

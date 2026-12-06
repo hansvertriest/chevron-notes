@@ -25,6 +25,7 @@ import { createBarActions } from './state/barActions'
 import { BOARD_STORE, createBoardStore } from './state/boardStore'
 import { createDayStore, DAY_STORE } from './state/dayStore'
 import { createTodoActions } from './state/todoActions'
+import { createReminders, REMINDERS, runReminders } from './day/useReminders'
 import { onDateChange, useClock } from './state/useClock'
 import { hasFinePointer } from './viewport'
 
@@ -36,6 +37,9 @@ const todoActions = createTodoActions(store, props.repository)
 const dayStore = createDayStore(props.dayRepository, store, todoActions)
 provide(DAY_STORE, dayStore)
 const barActions = createBarActions(store, dayStore, todoActions)
+const reminders = createReminders(dayStore)
+provide(REMINDERS, reminders)
+runReminders(reminders)
 const board = store.board
 
 /* ---------- layout and camera ---------- */
@@ -246,10 +250,17 @@ function onGlobalKey(e: KeyboardEvent) {
     e.preventDefault()
     return switchView(view.value === 'day' ? 'canvas' : 'day')
   }
-  if (e.key === 'Escape' && view.value === 'day' && reviewOpen.value && !(e.target as HTMLElement).closest('input, textarea, select')) {
-    e.preventDefault()
-    reviewOpen.value = false
-    return
+  // Esc outside a field: the reminder first, then the review.
+  if (e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select')) {
+    if (reminders.reminder.value) {
+      e.preventDefault()
+      return reminders.dismiss()
+    }
+    if (view.value === 'day' && reviewOpen.value) {
+      e.preventDefault()
+      reviewOpen.value = false
+      return
+    }
   }
   const panel = e.altKey && view.value === 'canvas' ? CORNER_KEYS[e.code] : undefined
   if (panel) {
