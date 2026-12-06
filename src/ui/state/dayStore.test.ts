@@ -539,4 +539,88 @@ describe('dayStore: the timer', () => {
     expect(day.plan.value!.items[0]!.priorMinutes).toBe(120)
     expect(day.alert.value).toMatch(/“a” was still running and stopped at midnight/)
   })
+
+  describe('the end-of-day review', () => {
+    it('respects an unticked carry when the next day is created', async () => {
+      const ctx = clockAt(2026, 12, 4, 17, 30)
+      const { day, boardRepo, dayRepo, boards, actions } = await setup(ctx)
+      const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: keep', 'TODO: drop', 'TODO: finished'])
+      await day.load()
+      for (const r of refs) day.addToday(r)
+      await day.markDone(refs[2]!)
+      day.setCarry(day.plan.value!.items[1]!.id, false)
+      day.wrap()
+      await day.whenSaved()
+      expect(dayRepo.days.get('2026-12-04')!.items[1]!.carry).toBe(false)
+
+      // The next morning, after a reload.
+      ctx.set(new Date(2026, 11, 5, 8))
+      const morning = createDayStore(dayRepo, boards, actions, ctx)
+      await morning.load()
+      expect(texts(morning.plan.value)).toEqual(['keep'])
+      // Not carried, it is an ordinary open todo in the backlog.
+      expect(morning.backlog.value[0]!.entries.map((e) => e.text)).toEqual(['drop'])
+    })
+
+    it('closing the day stops the timer and records when', async () => {
+      const ctx = clockAt(2026, 12, 5, 17)
+      const { day, boardRepo, dayRepo } = await setup(ctx)
+      const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a'])
+      await day.load()
+      day.start(refs[0]!)
+      ctx.set(new Date(2026, 11, 5, 17, 30))
+      day.wrap()
+      await day.whenSaved()
+      expect(day.running.value).toBeUndefined()
+      const stored = dayRepo.days.get('2026-12-05')!
+      expect(stored.wrappedAt).toBe(new Date(2026, 11, 5, 17, 30).toISOString())
+      expect(runningItem(stored)).toBeUndefined()
+      day.unwrap()
+      expect(day.plan.value!.wrappedAt).toBeNull()
+    })
+
+    it('shows earlier days read-only, with ‹ › between the days that have a file', async () => {
+      const ctx = clockAt(2026, 12, 5)
+      const { day, boardRepo, dayRepo } = await setup(ctx)
+      const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+      dayRepo.days.set('2026-12-01', addItem(createDay('2026-12-01'), refs[0]!, 'first', ctx))
+      dayRepo.days.set('2026-12-03', addItem(createDay('2026-12-03'), refs[1]!, 'third', ctx))
+      await day.openReview()
+      expect(day.reviewPlan.value?.date).toBe('2026-12-05')
+      expect(day.reviewReadOnly.value).toBe(false)
+      expect(day.reviewNav.value).toEqual({ prev: '2026-12-03', next: null })
+
+      expect(await day.viewDay('2026-12-03')).toBeNull()
+      expect(texts(day.reviewPlan.value)).toEqual(['third'])
+      expect(day.reviewReadOnly.value).toBe(true)
+      expect(day.reviewNav.value).toEqual({ prev: '2026-12-01', next: '2026-12-05' })
+      // Today's plan is untouched underneath.
+      expect(day.plan.value?.date).toBe('2026-12-05')
+
+      expect(await day.viewDay('2026-11-01')).toMatch(/no plan/)
+      expect(await day.viewDay('2026-12-05')).toBeNull()
+      expect(day.reviewReadOnly.value).toBe(false)
+    })
+
+    it('reads the estimate of a done todo from its board, and sees a deleted one', async () => {
+      const ctx = clockAt(2026, 12, 5)
+      const { day, boardRepo, boards } = await setup(ctx)
+      const { board, refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+      await boards.load(board.id)
+      boards.setNoteEstimate(refs[0]!.noteId, 20)
+      await boards.whenSaved()
+      await day.load()
+      day.addToday(refs[0]!)
+      day.addToday(refs[1]!)
+      await day.markDone(refs[0]!)
+      // Another board is opened: the done todo is in no index any more.
+      const other = await storeBoard(boardRepo, ctx, 'Other', ['x'])
+      await boards.load(other.board.id)
+      const stored = boardRepo.stored.get(board.id)!
+      boardRepo.stored.set(board.id, { ...stored, notes: stored.notes.filter((n) => n.id !== refs[1]!.noteId) })
+      await day.openReview()
+      expect(day.reviewEstimateOf(refs[0]!)).toBe(20)
+      expect(day.reviewGone(day.plan.value!.items[1]!)).toBe(true)
+    })
+  })
 })

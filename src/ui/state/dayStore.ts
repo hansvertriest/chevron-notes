@@ -21,12 +21,15 @@ import {
   reopenItem,
   resizeBlock,
   runningItem,
+  setCarry,
   splitAtMidnight,
   startItem,
   stopRunning,
   systemContext,
   TODOS_BOARD_ID,
   unplan,
+  unwrapDay,
+  wrapDay,
   type BoardId,
   type Context,
   type DayPlan,
@@ -585,6 +588,96 @@ export function createDayStore(
     return typeof found === 'string' ? found : start(found.ref)
   }
 
+  /* ---------- the end-of-day review ---------- */
+
+  /** Every date that has a file, newest first, as last read. */
+  const days = shallowRef<LocalDate[]>([])
+  /** An earlier day opened in the review, read-only; null shows today. */
+  const viewed = shallowRef<DayPlan | null>(null)
+  /** What the review read about notes the index doesn't list (done or deleted ones), by `key`. */
+  const noteFacts = shallowRef(new Map<string, { estimate?: number; deleted: boolean }>())
+
+  /**
+   * A todo's estimate as the review shows it: the index's or the open
+   * board's, or else what was read from its board (a done todo is no longer
+   * in the index).
+   */
+  function reviewEstimateOf(ref: TodoRef): number | undefined {
+    const known = estimateOf(ref)
+    if (known !== undefined) return known
+    const live = liveBoard()
+    if (live?.id === ref.boardId) return live.notes.find((n) => n.id === ref.noteId)?.estimate
+    return noteFacts.value.get(key(ref))?.estimate
+  }
+
+  /** Whether the review shows the todo's note as deleted. */
+  function reviewGone(item: PlanItem): boolean {
+    return deleted.value.has(key(item.ref)) || !!noteFacts.value.get(key(item.ref))?.deleted
+  }
+
+  /** Reads the boards of the todos the index and open board don't cover, for their estimates. */
+  async function readNoteFacts(p: DayPlan) {
+    const live = liveBoard()?.id
+    const unknown = p.items.filter((i) => !openByKey.value.has(key(i.ref)) && i.ref.boardId !== live && !noteFacts.value.has(key(i.ref)))
+    if (!unknown.length) return
+    const facts = new Map(noteFacts.value)
+    for (const boardId of new Set(unknown.map((i) => i.ref.boardId))) {
+      try {
+        const b = await actions.readBoard(boardId)
+        for (const i of unknown.filter((x) => x.ref.boardId === boardId)) {
+          const note = b?.notes.find((n) => n.id === i.ref.noteId)
+          facts.set(key(i.ref), note ? { ...(note.estimate ? { estimate: note.estimate } : {}), deleted: false } : { deleted: true })
+        }
+      } catch {
+        // Left unknown: the row shows no estimate.
+      }
+    }
+    noteFacts.value = facts
+  }
+
+  /** Opens the review on today: lists the days for ‹ › and reads what it needs about the notes. */
+  async function openReview(): Promise<void> {
+    viewed.value = null
+    await ensureLoaded()
+    try {
+      days.value = await repo.listDays()
+    } catch {
+      // Without the list, ‹ › only knows today.
+    }
+    if (plan.value) await readNoteFacts(plan.value)
+  }
+
+  /**
+   * Shows another day in the review: today's own plan for today, or the
+   * stored file of an earlier day, read-only. Returns why it couldn't, or null.
+   */
+  async function viewDay(date: LocalDate): Promise<string | null> {
+    if (!plan.value || date === plan.value.date) {
+      viewed.value = null
+      return null
+    }
+    let p: DayPlan | null
+    try {
+      p = await repo.loadDay(date)
+    } catch (e) {
+      return `That day couldn’t be read: ${e instanceof Error ? e.message : String(e)}`
+    }
+    if (!p) return 'There is no plan for that day.'
+    viewed.value = p
+    await readNoteFacts(p)
+    return null
+  }
+
+  /** The days ‹ and › go to from the one shown: earlier and later ones that have a file, today last. */
+  const reviewNav = computed(() => {
+    const shown = viewed.value?.date ?? plan.value?.date
+    const todayDate = plan.value?.date
+    if (!shown) return { prev: null, next: null }
+    const all = [...new Set([...days.value, ...(todayDate ? [todayDate] : [])])].filter((d) => !todayDate || d <= todayDate).sort()
+    const i = all.indexOf(shown)
+    return { prev: all[i - 1] ?? null, next: i >= 0 ? (all[i + 1] ?? null) : null }
+  })
+
   return {
     plan: computed(() => plan.value),
     backlog,
@@ -617,6 +710,29 @@ export function createDayStore(
     estimateOf,
     boardNameOf,
     nowMinute,
+
+    /* the end-of-day review */
+    /** The day the review shows: an earlier one, or today. */
+    reviewPlan: computed(() => viewed.value ?? plan.value),
+    /** True when the review shows an earlier day, which can't be changed. */
+    reviewReadOnly: computed(() => viewed.value !== null),
+    reviewNav,
+    reviewEstimateOf,
+    reviewGone,
+    openReview,
+    viewDay,
+    /** Whether an unfinished todo moves to tomorrow. */
+    setCarry(itemId: string, carry: boolean) {
+      run((p) => setCarry(p, itemId, carry))
+    },
+    /** Closes today: the timer stops and the day is marked closed. */
+    wrap() {
+      run((p) => wrapDay(p, ctx))
+    },
+    /** Opens a closed day again. */
+    unwrap() {
+      run((p) => unwrapDay(p))
+    },
 
     /**
      * Puts todos typed in the bar on today, and plans a block for each typed
