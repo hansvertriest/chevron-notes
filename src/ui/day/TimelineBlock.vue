@@ -12,9 +12,14 @@ const props = defineProps<{
   boardName?: string
   estimate?: number
   dragging: boolean
+  running: boolean
+  /** Minutes tracked so far, earlier days included. */
+  tracked: number
 }>()
 const emit = defineEmits<{
   grab: [e: PointerEvent, mode: 'move' | 'resize']
+  start: []
+  stop: []
   done: []
   unplan: []
   remove: []
@@ -27,26 +32,34 @@ const meta = computed(() => {
   if (props.estimate && props.estimate !== props.block.minutes) parts.push(`~${formatDuration(props.estimate)}`)
   return parts.join(' · ')
 })
+const trackedText = computed(() => (props.running || props.tracked > 0 ? `⏱ ${formatDuration(props.tracked)}` : ''))
 </script>
 
 <template>
   <div
     class="blk"
-    :class="[state, { dragging }]"
-    :title="`${item.text} · ${meta}`"
+    :class="[state, { dragging, running }]"
+    :title="`${item.text} · ${meta}${trackedText ? ` · ${trackedText}` : ''}`"
     @pointerdown="emit('grab', $event, 'move')"
   >
     <div class="head">
       <span class="bt">{{ state === 'done' ? '✓ ' : '' }}{{ item.text }}</span>
       <span class="acts" @pointerdown.stop>
-        <button v-if="state === 'open'" class="ic" type="button" title="Done" @click="emit('done')">✓</button>
+        <template v-if="state === 'open'">
+          <button v-if="running" class="ic" type="button" title="Stop" aria-label="Stop" @click="emit('stop')">■</button>
+          <button v-else class="ic" type="button" title="Start" aria-label="Start" @click="emit('start')">▶</button>
+          <button class="ic" type="button" title="Done" @click="emit('done')">✓</button>
+        </template>
         <button v-if="state === 'deleted'" class="ic" type="button" title="Remove from today" @click="emit('remove')">✕</button>
         <button v-else class="ic" type="button" title="Unplan (back to the backlog)" @click="emit('unplan')">↩</button>
       </span>
     </div>
     <div class="bm">
       <span v-if="state === 'deleted'" class="tag">note deleted</span>
-      <button v-else class="lnk" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
+      <template v-else>
+        <span v-if="trackedText" class="tr">{{ trackedText }}</span>
+        <button class="lnk" type="button" title="Show on the canvas" @pointerdown.stop @click="emit('show')">{{ meta }}</button>
+      </template>
     </div>
     <div v-if="state !== 'deleted'" class="grip" title="Drag to resize" @pointerdown.stop="emit('grab', $event, 'resize')"></div>
   </div>
@@ -81,6 +94,17 @@ const meta = computed(() => {
   box-shadow: var(--shadow);
   border-color: var(--accent);
   border-left-color: var(--accent);
+}
+.blk.running {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.blk.running .acts {
+  opacity: 1;
+}
+.tr {
+  margin-right: 6px;
+  color: var(--accent);
 }
 .blk.done {
   border-left-color: var(--positive);

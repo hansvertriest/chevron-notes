@@ -36,6 +36,12 @@ const next = computed(() =>
 /** Whether a block is going on right now. */
 const current = (i: PlanItem) => !!i.block && i.block.start <= nowMinute.value && nowMinute.value < i.block.start + i.block.minutes
 
+/** ` · ⏱ 25m` once time is tracked on it (earlier days included). */
+function tracked(i: PlanItem) {
+  const m = day.trackedMinutes(i, props.now)
+  return m > 0 || day.isRunning(i) ? ` · ⏱ ${formatDuration(m)}` : ''
+}
+
 function sub(i: PlanItem) {
   const est = day.estimateOf(i.ref)
   return [est ? `~${formatDuration(est)}` : '', day.boardNameOf(i.ref) ?? ''].filter(Boolean).join(' · ')
@@ -62,14 +68,16 @@ function sub(i: PlanItem) {
       v-for="i in planned"
       :key="i.id"
       class="ar"
-      :class="[day.itemState(i), { on: current(i) }]"
+      :class="[day.itemState(i), { on: current(i), running: day.isRunning(i) }]"
     >
       <span class="tm">{{ formatClock(i.block!.start) }}</span>
       <button class="txt" type="button" @click="emit('show', i.ref)">
         {{ i.text }}
-        <span class="sub">{{ day.itemState(i) === 'deleted' ? 'note deleted' : `${formatDuration(i.block!.minutes)} · ${day.boardNameOf(i.ref) ?? ''}` }}</span>
+        <span class="sub">{{ day.itemState(i) === 'deleted' ? 'note deleted' : `${formatDuration(i.block!.minutes)} · ${day.boardNameOf(i.ref) ?? ''}${tracked(i)}` }}</span>
       </button>
       <template v-if="day.itemState(i) === 'open'">
+        <button v-if="day.isRunning(i)" class="btn s" type="button" title="Stop" aria-label="Stop" @click="day.stop()">■</button>
+        <button v-else class="btn s" type="button" title="Start" aria-label="Start" @click="day.start(i.ref)">▶</button>
         <button class="btn s" type="button" title="Done" @click="day.markDone(i.ref)">✓</button>
         <button class="btn s" type="button" title="Unplan" @click="day.unplan(i.id)">↩</button>
       </template>
@@ -79,16 +87,18 @@ function sub(i: PlanItem) {
 
     <template v-if="unplanned.length">
       <div class="gh">Unplanned · {{ unplanned.length }}</div>
-      <div v-for="i in unplanned" :key="i.id" class="ar" :class="day.itemState(i)">
+      <div v-for="i in unplanned" :key="i.id" class="ar" :class="[day.itemState(i), { running: day.isRunning(i) }]">
         <span class="tm">—</span>
         <button class="txt" type="button" @click="emit('show', i.ref)">
           {{ i.text }}
           <span class="sub">
             <span v-if="i.carriedFrom" class="car">from {{ weekdayOf(i.carriedFrom) }}</span>
-            {{ day.itemState(i) === 'deleted' ? 'note deleted' : sub(i) }}
+            {{ day.itemState(i) === 'deleted' ? 'note deleted' : sub(i) + tracked(i) }}
           </span>
         </button>
         <template v-if="day.itemState(i) === 'open'">
+          <button v-if="day.isRunning(i)" class="btn s" type="button" title="Stop" aria-label="Stop" @click="day.stop()">■</button>
+          <button v-else class="btn s" type="button" title="Start" aria-label="Start" @click="day.start(i.ref)">▶</button>
           <button class="btn s" type="button" title="Done" @click="day.markDone(i.ref)">✓</button>
           <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(i.ref)">+slot</button>
           <button class="btn s" type="button" title="Take off today (back to the backlog)" aria-label="Take off today" @click="day.remove(i.id)">✕</button>
@@ -107,6 +117,7 @@ function sub(i: PlanItem) {
             {{ e.text }}
             <span v-if="e.estimate" class="sub">~{{ formatDuration(e.estimate) }}</span>
           </button>
+          <button class="btn s" type="button" title="Start (adds it to today)" aria-label="Start" @click="day.start(e.ref)">▶</button>
           <button class="btn s" type="button" title="Add to today" @click="day.addToday(e.ref)">+ today</button>
           <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(e.ref)">+slot</button>
         </div>
@@ -121,7 +132,8 @@ function sub(i: PlanItem) {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 8px 10px calc(120px + env(safe-area-inset-bottom, 0px));
+  /* Room at the top for the now pill, which floats over the agenda. */
+  padding: 40px 10px calc(120px + env(safe-area-inset-bottom, 0px));
 }
 .next {
   margin: 4px 0 10px;
@@ -159,6 +171,10 @@ function sub(i: PlanItem) {
 .ar.on {
   border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.ar.running {
+  border-radius: 6px;
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .ar.done .txt,
 .ar.deleted .txt {

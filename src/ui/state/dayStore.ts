@@ -1,5 +1,6 @@
 import { computed, inject, readonly, ref, shallowRef, watch, type InjectionKey } from 'vue'
 import {
+  actualMinutes,
   addItem,
   carryOver,
   closeAtEndOfDay,
@@ -604,6 +605,9 @@ export function createDayStore(
     doneAndNext,
     findTodo,
     startMatching,
+    /** Minutes tracked on an item at `now`: today's sessions plus earlier days'. */
+    trackedMinutes: (item: PlanItem, now: Date) => actualMinutes(item, now.toISOString()) + item.priorMinutes,
+    isRunning: (item: PlanItem) => running.value?.id === item.id,
     load,
     ensureLoaded,
     refresh,

@@ -9,12 +9,15 @@ import { measureLabel, measureNote } from './canvas/measure'
 import { useCamera } from './canvas/useCamera'
 import BoardOverlay from './chrome/BoardOverlay.vue'
 import BoardSwitcher from './chrome/BoardSwitcher.vue'
+import DayNotices from './chrome/DayNotices.vue'
 import LabelOverview from './chrome/LabelOverview.vue'
+import NowPill from './chrome/NowPill.vue'
 import SaveStatus from './chrome/SaveStatus.vue'
 import SaveToast from './chrome/SaveToast.vue'
 import ToneLegend from './chrome/ToneLegend.vue'
 import ViewSwitch, { type View } from './chrome/ViewSwitch.vue'
 import DayView from './day/DayView.vue'
+import Review from './day/Review.vue'
 import Sketch from './chrome/Sketch.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
@@ -23,6 +26,7 @@ import { createBarActions } from './state/barActions'
 import { BOARD_STORE, createBoardStore } from './state/boardStore'
 import { createDayStore, DAY_STORE } from './state/dayStore'
 import { createTodoActions } from './state/todoActions'
+import { onDateChange, useClock } from './state/useClock'
 import { hasFinePointer } from './viewport'
 
 const props = defineProps<{ repository: BoardRepository; dayRepository: DayRepository }>()
@@ -103,17 +107,28 @@ function switchView(v: View) {
   corner.value = null
 }
 
-// Today is loaded (and created, with carry-over) the first time it is needed,
-// and the Todos board read so the bar can preview standalone todos against it.
+// Today is loaded (and created, with carry-over) at start, for the now pill.
+// The Day view reads the Todos board, so the bar can preview standalone todos against it.
 watch(
   view,
   (v) => {
     if (v !== 'day') return
-    void dayStore.ensureLoaded()
     void barActions.loadTodosBoard()
   },
   { immediate: true },
 )
+
+// Past midnight with the app still open, in either view: today is a new day
+// (yesterday is saved first, then carried over, and a running timer goes on).
+const clock = useClock()
+onDateChange(clock, () => void dayStore.refresh())
+
+/** `/today` and `/wrap` from the bar. */
+const reviewOpen = ref(false)
+function openScreen(screen: 'day' | 'review') {
+  switchView('day')
+  reviewOpen.value = screen === 'review'
+}
 
 /** Another device may have changed today: refetch when the app comes back into view. */
 function onReturn() {
@@ -246,6 +261,7 @@ onMounted(() => {
   window.addEventListener('focus', onReturn)
   document.addEventListener('visibilitychange', onReturn)
   void store.load(idFromHash())
+  void dayStore.load()
   // On touch screens focusing would pop up the keyboard over the board.
   if (hasFinePointer()) bar.value?.focus()
 })
@@ -313,7 +329,10 @@ onBeforeUnmount(() => {
     </template>
 
     <DayView v-if="view === 'day'" @show="showTodo" />
+    <Review v-if="view === 'day' && reviewOpen" @close="reviewOpen = false" />
     <ViewSwitch :view="view" @switch="switchView" />
+    <NowPill @show="showTodo" />
+    <DayNotices />
 
     <SaveToast v-if="store.saveState.value === 'failed'" :error="store.saveError.value" @retry="store.retrySave" />
 
@@ -327,6 +346,7 @@ onBeforeUnmount(() => {
       @submitted="onSubmitted"
       @tab-to-nodes="canvas?.focusNote()"
       @retry-load="store.load(idFromHash())"
+      @open="openScreen"
     />
   </main>
 </template>

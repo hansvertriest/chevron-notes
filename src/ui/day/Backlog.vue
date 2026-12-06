@@ -11,6 +11,7 @@ import { usePlanDrag } from './usePlanDrag'
  * block dragged back here is unplanned.
  */
 
+const props = defineProps<{ now: Date }>()
 const emit = defineEmits<{ show: [ref: TodoRef] }>()
 
 const day = useDayStore()
@@ -38,6 +39,8 @@ function itemMeta(item: PlanItem) {
   if (est) parts.push(`~${formatDuration(est)}`)
   const board = day.boardNameOf(item.ref)
   if (board) parts.push(board)
+  const tracked = day.trackedMinutes(item, props.now)
+  if (tracked > 0 || day.isRunning(item)) parts.push(`⏱ ${formatDuration(tracked)}`)
   return parts.join(' · ')
 }
 
@@ -55,7 +58,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
         v-for="i in unplanned"
         :key="i.id"
         class="card"
-        :class="day.itemState(i)"
+        :class="[day.itemState(i), { running: day.isRunning(i) }]"
         @pointerdown="grabItem($event, i)"
       >
         <div class="tx">{{ i.text }}</div>
@@ -69,6 +72,8 @@ onBeforeUnmount(() => drag.setBacklog(null))
           </span>
           <span class="acts" @pointerdown.stop>
             <template v-if="day.itemState(i) === 'open'">
+              <button v-if="day.isRunning(i)" class="btn s" type="button" title="Stop" aria-label="Stop" @click="day.stop()">■</button>
+              <button v-else class="btn s" type="button" title="Start" aria-label="Start" @click="day.start(i.ref)">▶</button>
               <button class="btn s" type="button" title="Done" @click="day.markDone(i.ref)">✓</button>
               <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(i.ref)">+slot</button>
             </template>
@@ -91,6 +96,7 @@ onBeforeUnmount(() => drag.setBacklog(null))
             </button>
           </span>
           <span class="acts" @pointerdown.stop>
+            <button class="btn s" type="button" title="Start (adds it to today)" aria-label="Start" @click="day.start(e.ref)">▶</button>
             <button class="btn s" type="button" title="Done" @click="day.markDone(e.ref)">✓</button>
             <button class="btn s" type="button" title="Plan in the next free slot" @click="day.planNext(e.ref)">+slot</button>
           </span>
@@ -147,6 +153,10 @@ onBeforeUnmount(() => drag.setBacklog(null))
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   font-size: 12.5px;
+}
+.card.running {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 .card.done,
 .card.deleted {

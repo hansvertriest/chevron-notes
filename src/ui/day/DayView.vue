@@ -2,7 +2,7 @@
 import { computed, provide, ref, watch } from 'vue'
 import { formatDuration, formatSpan, itemById, itemByRef, type TodoRef } from '../../domain'
 import { useDayStore } from '../state/dayStore'
-import { onDateChange, useClock } from '../state/useClock'
+import { useClock } from '../state/useClock'
 import { useMediaQuery } from '../viewport'
 import Agenda from './Agenda.vue'
 import Backlog from './Backlog.vue'
@@ -20,9 +20,6 @@ const emit = defineEmits<{ show: [ref: TodoRef] }>()
 
 const day = useDayStore()
 const now = useClock()
-// Past midnight with the app still open: today is a new day (yesterday's
-// unsaved changes are saved first, then carried over).
-onDateChange(now, () => void day.refresh())
 const tablet = useMediaQuery('(max-width: 899px)')
 const phone = useMediaQuery('(max-width: 639px)')
 const drawerOpen = ref(false)
@@ -88,16 +85,6 @@ const summary = computed(() => {
   if (done) parts.push(`${done} done`)
   return parts.join(' · ')
 })
-
-const toast = ref<string | null>(null)
-let toastTimer = 0
-watch(day.notice, (n) => {
-  if (!n) return
-  toast.value = n
-  day.notice.value = null
-  clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => (toast.value = null), 4000)
-})
 </script>
 
 <template>
@@ -134,12 +121,11 @@ watch(day.notice, (n) => {
 
     <Agenda v-else-if="phone" :now="now" @show="emit('show', $event)" />
     <div v-else class="body" :class="{ tablet, open: drawerOpen }">
-      <Backlog v-show="!tablet || drawerOpen" class="side" :class="{ away: drawerAway }" @show="emit('show', $event)" />
+      <Backlog v-show="!tablet || drawerOpen" class="side" :now="now" :class="{ away: drawerAway }" @show="emit('show', $event)" />
       <Timeline :now="now" :px-per-minute="1.5" @show="emit('show', $event)" />
     </div>
 
     <div v-if="ghost" class="ghost" :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }">{{ ghost.text }}</div>
-    <div v-if="toast" class="toast" role="status">{{ toast }}</div>
     <div class="sr" aria-live="polite">{{ announcement }}</div>
   </section>
 </template>
@@ -259,17 +245,5 @@ watch(day.notice, (n) => {
   text-overflow: ellipsis;
   transform: translate(-30%, -50%) rotate(-2deg);
   pointer-events: none;
-}
-.toast {
-  position: absolute;
-  left: 50%;
-  top: 54px;
-  transform: translateX(-50%);
-  z-index: 9;
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 12px;
 }
 </style>
