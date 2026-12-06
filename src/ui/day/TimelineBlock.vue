@@ -96,6 +96,9 @@ const meta = computed(() => {
   border-style: dashed;
 }
 .head {
+  /* Above the resize grip, so ✓ and ↩ stay tappable on short blocks. */
+  position: relative;
+  z-index: 2;
   display: flex;
   gap: 4px;
   align-items: flex-start;
@@ -157,10 +160,13 @@ const meta = computed(() => {
 }
 .grip {
   position: absolute;
+  z-index: 1;
   left: 0;
   right: 0;
   bottom: 0;
   height: 8px;
+  /* Never more than the bottom part of a short block. */
+  max-height: 30%;
   cursor: ns-resize;
   touch-action: none;
 }
@@ -180,6 +186,10 @@ const meta = computed(() => {
   opacity: 1;
 }
 @media (pointer: coarse) {
+  /* Tall enough for a finger to hit the head or the grip. */
+  .blk {
+    min-height: 28px;
+  }
   .grip {
     height: 14px;
   }
