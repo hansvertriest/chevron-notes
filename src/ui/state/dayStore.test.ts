@@ -300,4 +300,35 @@ describe('dayStore', () => {
     expect(texts(second.plan.value)).toEqual(['a'])
     expect(second.saveState.value).toBe('saved')
   })
+
+  it('saves yesterday’s unsaved change at rollover and carries over from it', async () => {
+    const ctx = clockAt(2026, 12, 5, 23, 50)
+    const { day, dayRepo, boardRepo } = await setup(ctx)
+    const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+    await day.load()
+    await day.whenSaved()
+    dayRepo.failSaves = true
+    day.addToday(refs[0]!)
+    await day.whenSaved()
+    expect(day.saveState.value).toBe('failed')
+
+    // Midnight; the API is back. The failed save is retried before today starts.
+    dayRepo.failSaves = false
+    ctx.set(new Date(2026, 11, 6, 0, 5))
+    await day.refresh()
+    expect(texts(dayRepo.days.get('2026-12-05'))).toEqual(['a'])
+    expect(day.plan.value?.date).toBe('2026-12-06')
+    expect(texts(day.plan.value)).toEqual(['a'])
+
+    // Still failing at the next midnight: today carries over from the plan here.
+    await day.whenSaved()
+    dayRepo.failSaves = true
+    day.addToday(refs[1]!)
+    await day.whenSaved()
+    ctx.set(new Date(2026, 11, 7, 0, 5))
+    await day.refresh()
+    expect(texts(dayRepo.days.get('2026-12-06'))).toEqual(['a'])
+    expect(day.plan.value?.date).toBe('2026-12-07')
+    expect(texts(day.plan.value)).toEqual(['a', 'b'])
+  })
 })

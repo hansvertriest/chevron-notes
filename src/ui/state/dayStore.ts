@@ -161,9 +161,11 @@ export function createDayStore(
    * Today's plan for a date that has no file yet: carried over from the most
    * recent earlier day that has one, or empty.
    */
-  async function createToday(date: LocalDate): Promise<DayPlan> {
+  async function createToday(date: LocalDate, local: DayPlan | null): Promise<DayPlan> {
     const prevDate = (await repo.listDays()).find((d) => d < date)
-    const prev = prevDate ? await repo.loadDay(prevDate) : null
+    // The plan still on screen may be newer than its stored file (its save failed).
+    const ownIsLatest = local && local.date < date && (!prevDate || local.date >= prevDate)
+    const prev = ownIsLatest ? local : prevDate ? await repo.loadDay(prevDate) : null
     if (!prev) return createDay(date)
     return carryOver(prev, date, (ref) => openByKey.value.has(key(ref)), ctx)
   }
@@ -176,9 +178,16 @@ export function createDayStore(
       loadError.value = null
       try {
         const date = today()
+        const earlier = plan.value && plan.value.date < date ? plan.value : null
+        // An earlier day still on screen gets its unsaved changes saved
+        // (a failed save is tried once more) before today replaces it.
+        if (earlier) {
+          await (saving ?? Promise.resolve())
+          if (saveState.value === 'failed') await save()
+        }
         const [day, todos] = await Promise.all([repo.loadDay(date), repo.todos()])
         index.value = todos
-        plan.value = day ?? (await createToday(date))
+        plan.value = day ?? (await createToday(date, earlier))
         version++
         if (!day) {
           // Stored before anything can change it, so a day another device
