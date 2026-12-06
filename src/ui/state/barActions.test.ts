@@ -3,7 +3,7 @@ import { applyChain, createBoard, DomainError, TODOS_BOARD_ID, type Context } fr
 import { createBarActions } from './barActions'
 import { createBoardStore } from './boardStore'
 import { createDayStore } from './dayStore'
-import { FakeBoardRepo, FakeDayRepo } from './fakeRepos'
+import { FakeBoardRepo, FakeDayRepo, gate } from './fakeRepos'
 import { createTodoActions } from './todoActions'
 
 function clockAt(h = 9): Context {
@@ -94,6 +94,39 @@ describe('bar actions', () => {
     expect(bar.target('TODO: x', 'day')).toMatchObject({ boardId: TODOS_BOARD_ID, standalone: false })
     await bar.submit('TODO: x', 'day')
     expect(noteNamed(boards.board.value.notes, 'x')).toBeDefined()
+  })
+
+  it('keeps a Day-view todo when the Todos board is opened at the same time', async () => {
+    const { bar, boards, boardRepo, day } = await setup()
+    // The write is still on its way when the board is opened.
+    const save = gate()
+    boardRepo.saveGate = save.promise
+    const submitted = bar.submit('TODO: Call dentist ~5m', 'day')
+    const opened = boards.open(TODOS_BOARD_ID)
+    await new Promise((r) => setTimeout(r))
+    boardRepo.saveGate = null
+    save.open()
+    await Promise.all([submitted, opened])
+    expect(boards.board.value.id).toBe(TODOS_BOARD_ID)
+    expect(noteNamed(boards.board.value.notes, 'Call dentist')).toMatchObject({ labels: ['todo'], estimate: 5 })
+    expect(noteNamed(boardRepo.stored.get(TODOS_BOARD_ID)?.notes, 'Call dentist')).toBeDefined()
+    expect(day.plan.value?.items.map((i) => i.text)).toEqual(['Call dentist'])
+
+    // A later edit on the open Todos board saves the note with it.
+    boards.renameBoard('Todos!')
+    await boards.whenSaved()
+    expect(noteNamed(boardRepo.stored.get(TODOS_BOARD_ID)?.notes, 'Call dentist')).toBeDefined()
+  })
+
+  it('keeps a Day-view todo typed while the Todos board is opening', async () => {
+    const { bar, boards, boardRepo, ctx } = await setup()
+    await boardRepo.save({ ...createBoard(ctx, 'Todos'), id: TODOS_BOARD_ID })
+    const opened = boards.open(TODOS_BOARD_ID)
+    const submitted = bar.submit('TODO: Call dentist ~5m', 'day')
+    await Promise.all([submitted, opened])
+    await boards.whenSaved()
+    expect(noteNamed(boards.board.value.notes, 'Call dentist')).toBeDefined()
+    expect(noteNamed(boardRepo.stored.get(TODOS_BOARD_ID)?.notes, 'Call dentist')).toBeDefined()
   })
 
   it('refuses a relation the Todos board doesn’t know, and writes nothing', async () => {
