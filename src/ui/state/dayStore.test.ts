@@ -595,6 +595,39 @@ describe('dayStore: the timer', () => {
     expect(day.alert.value).toBeNull()
   })
 
+  it('goes on with the timer in the day another device made first at midnight, or says it stopped', async () => {
+    for (const carried of [true, false]) {
+      const ctx = clockAt(2026, 12, 4, 23, 30)
+      const { day, boardRepo, dayRepo } = await setup(ctx)
+      const { refs } = await storeBoard(boardRepo, ctx, 'Work', ['TODO: a', 'TODO: b'])
+      await day.load()
+      await day.start(refs[0]!)
+      ctx.set(new Date(2026, 11, 5, 0, 0, 30))
+      // The other device stores today between our read (nothing yet) and our first save.
+      let theirs = addItem(createDay('2026-12-05'), refs[1]!, 'b', ctx)
+      if (carried) theirs = addItem(theirs, refs[0]!, 'a', ctx)
+      const load = dayRepo.loadDay.bind(dayRepo)
+      dayRepo.loadDay = async (date) => {
+        if (date !== '2026-12-05' || dayRepo.days.has(date)) return load(date)
+        dayRepo.days.set(date, theirs)
+        return null
+      }
+      await day.refresh()
+      await day.whenSaved()
+      const stored = dayRepo.days.get('2026-12-05')!
+      expect(texts(stored)).toEqual(carried ? ['b', 'a'] : ['b'])
+      if (carried) {
+        expect(runningItem(stored)?.text).toBe('a')
+        expect(sessions(stored, 'a')).toEqual([{ start: new Date(2026, 11, 5).toISOString(), end: null }])
+        expect(day.alert.value).toBeNull()
+      } else {
+        expect(runningItem(stored)).toBeUndefined()
+        expect(day.alert.value).toMatch(/Timer stopped at midnight: “a”/)
+      }
+      expect(runningItem(dayRepo.days.get('2026-12-04')!)).toBeUndefined()
+    }
+  })
+
   it('stops the timer at midnight when the new day is noticed late (the laptop slept)', async () => {
     const ctx = clockAt(2026, 12, 4, 23, 30)
     const { day, boardRepo, dayRepo } = await setup(ctx)

@@ -116,6 +116,8 @@ export function createDayStore(
   /** Counts local changes, so a refetch that raced one is dropped. */
   let version = 0
   let loading: Promise<void> | null = null
+  /** Yesterday with its timer running, while today's first save may meet a day another device made. */
+  let runOverPending: DayPlan | null = null
 
   const today = (): LocalDate => localDate(new Date(ctx.now()))
   const nowMinute = () => minuteOfDay(new Date(ctx.now()))
@@ -242,7 +244,12 @@ export function createDayStore(
           // Stored before anything can change it, so a day another device
           // started meanwhile is taken instead of overwritten.
           creating = true
-          await save()
+          runOverPending = split ? runOver : null
+          try {
+            await save()
+          } finally {
+            runOverPending = null
+          }
         }
         loadState.value = 'ready'
         await reconcileAll()
@@ -407,7 +414,18 @@ export function createDayStore(
       return true
     }
     if (plan.value?.date === date) {
-      plan.value = existing
+      // The timer that ran into this day goes on in the other device's plan.
+      const runOver = runOverPending
+      runOverPending = null
+      let next = existing
+      if (runOver) {
+        const r = splitAtMidnight(runOver, existing, ctx.now())
+        if (r.continued) {
+          next = r.next
+          dirty = true
+        } else alert.value = `Timer stopped at midnight: “${runningItem(runOver)!.text}”.`
+      }
+      plan.value = next
       version++
     }
     return true
