@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { DomainError, relationsOf, type ChainResult, type Note, type NoteId, type RelationTypeDraft } from '../../domain'
+import {
+  DEFAULT_BLOCK_MINUTES,
+  DomainError,
+  formatDuration,
+  formatSpan,
+  MIN_BLOCK_MINUTES,
+  relationsOf,
+  type ChainResult,
+  type Note,
+  type NoteId,
+  type RelationTypeDraft,
+} from '../../domain'
 import {
   applyPick,
   completionContext,
@@ -11,12 +22,18 @@ import {
   resolveChain,
   type RelationOption,
 } from '../../parser'
+import { joinsToday, type BarActions, type BarView } from '../state/barActions'
 import { useBoardStore } from '../state/boardStore'
 import DefineRelation from './DefineRelation.vue'
-import PreviewChips from './PreviewChips.vue'
+import PreviewChips, { type PlanChip } from './PreviewChips.vue'
 import { useMediaQuery } from '../viewport'
 
-const props = defineProps<{ ready: boolean }>()
+const props = defineProps<{
+  ready: boolean
+  /** The Day view sends standalone todos to the Todos board and puts every todo on today. */
+  view: BarView
+  actions: BarActions
+}>()
 const emit = defineEmits<{
   /** Notes the input refers to, to light up on the canvas. */
   highlight: [ids: NoteId[]]
@@ -39,10 +56,35 @@ const selected = ref(0)
 const message = ref<string | null>(null)
 const defining = ref<{ name: string; error: string | null } | null>(null)
 
-const chain = computed(() => resolveChain(store.board.value, value.value))
+/** Where the chain goes: the open board, or in the Day view the Todos board. */
+const target = computed(() => props.actions.target(value.value, props.view))
+const board = computed(() => props.actions.boardFor(target.value))
+const chain = computed(() => resolveChain(board.value, value.value))
 const context = computed(() =>
-  suppressed.value || defining.value ? null : completionContext(store.board.value, value.value.slice(0, cursor.value)),
+  suppressed.value || defining.value ? null : completionContext(board.value, value.value.slice(0, cursor.value)),
 )
+const busy = ref(false)
+
+/** Chips after each node: a bad `~`/`@time`, and for todos joining today their estimate, block and "today". */
+const planChips = computed<PlanChip[][]>(() =>
+  chain.value.parts.map((p) => {
+    if (p.kind !== 'node') return []
+    const chips: PlanChip[] = []
+    if (p.plan?.error) chips.push({ kind: 'err', text: p.plan.error })
+    if (!joinsToday(p, props.view)) return chips
+    const note = p.noteId ? board.value.notes.find((n) => n.id === p.noteId) : undefined
+    const estimate = p.plan?.estimate ?? note?.estimate
+    if (estimate !== undefined) chips.push({ kind: 'est', text: `~${formatDuration(estimate)}` })
+    if (p.plan?.at !== undefined) {
+      const minutes = Math.max(MIN_BLOCK_MINUTES, estimate ?? DEFAULT_BLOCK_MINUTES)
+      chips.push({ kind: 'time', text: formatSpan(p.plan.at, minutes) })
+    }
+    chips.push({ kind: 'day', text: 'today' })
+    return chips
+  }),
+)
+/** Plan errors already show as a chip. */
+const planErrors = computed(() => new Set(planChips.value.flat().filter((c) => c.kind === 'err').map((c) => c.text)))
 
 type Suggestions =
   | { kind: 'note'; items: Note[]; start: number }
@@ -51,9 +93,9 @@ type Suggestions =
 
 const suggestions = computed<Suggestions>(() => {
   const c = context.value
-  if (c?.kind === 'note') return { kind: 'note', items: noteOptions(store.board.value, c.query), start: c.start }
+  if (c?.kind === 'note') return { kind: 'note', items: noteOptions(board.value, c.query), start: c.start }
   if (c?.kind === 'relation')
-    return { kind: 'relation', items: relationOptions(store.board.value.relationTypes, c.query), start: c.start }
+    return { kind: 'relation', items: relationOptions(board.value.relationTypes, c.query), start: c.start }
   return { kind: null, items: [], start: 0 }
 })
 
@@ -63,6 +105,7 @@ const peeked = computed(() => (suggestions.value.kind === 'note' ? (suggestions.
 watch(peeked, (id) => emit('peek', id))
 
 watch(chain, (c) => {
+  if (target.value.standalone) return emit('highlight', [])
   const ids = c.parts.flatMap((p) => (p.kind === 'node' && p.noteId ? [p.noteId] : []))
   emit('highlight', ids)
 })
@@ -71,7 +114,7 @@ watch(chain, (c) => {
 const shownMessage = computed(() => {
   if (message.value) return message.value
   if (/\s\/?-[a-z0-9_-]*>?\s*$/i.test(value.value)) return null
-  return chain.value.errors[0] ?? null
+  return chain.value.errors.find((e) => !planErrors.value.has(e)) ?? null
 })
 
 function syncCursor() {
@@ -111,29 +154,35 @@ function pick(i = selected.value) {
   setValue(r.value, r.cursor)
 }
 
-function submit() {
+async function submit() {
   if (!props.ready) return emit('retryLoad')
   // While a relation is being defined, ↵ (typed or tapped) creates it and then adds the chain.
   if (defining.value) return definePanel.value?.create()
-  if (!value.value.trim()) return
+  if (!value.value.trim() || busy.value) return
   const c = chain.value
-  if (c.errors.length) {
-    message.value = c.errors[0]!
+  const error = c.errors[0]
+  if (error) {
+    // A bad ~ or @time already shows as a red chip.
+    if (!planErrors.value.has(error)) message.value = error
     return
   }
   const unknown = c.unknownNames[0]
-  if (unknown) {
+  if (unknown && !target.value.standalone) {
     defining.value = { name: unknown, error: null }
     return
   }
-  if (!c.plan) return
+  if (!c.plan && !unknown) return
+  const typed = value.value
+  busy.value = true
   try {
-    const result = store.addChain(c.plan)
-    setValue('', 0)
-    emit('submitted', result)
+    const r = await props.actions.submit(typed, props.view)
+    if (value.value === typed) setValue('', 0)
+    if (r.warning) message.value = r.warning
+    if (!r.target.standalone) emit('submitted', r.result)
   } catch (e) {
-    if (!(e instanceof DomainError)) throw e
-    message.value = e.message
+    message.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -182,7 +231,7 @@ function onKey(e: KeyboardEvent) {
 }
 
 function degree(id: NoteId) {
-  const n = relationsOf(store.board.value, id).length
+  const n = relationsOf(board.value, id).length
   return `${n} relation${n === 1 ? '' : 's'}`
 }
 
@@ -244,7 +293,13 @@ defineExpose({ focus })
     </div>
 
     <div class="box">
-      <PreviewChips v-if="value.trim()" :chain="chain" :message="shownMessage" />
+      <PreviewChips
+        v-if="value.trim()"
+        :chain="chain"
+        :plan-chips="planChips"
+        :board-name="view === 'day' ? target.boardName : null"
+        :message="shownMessage"
+      />
       <div class="in-row">
         <span class="prompt">›</span>
         <textarea
@@ -257,7 +312,15 @@ defineExpose({ focus })
           spellcheck="false"
           enterkeyhint="send"
           aria-label="Command bar"
-          :placeholder="narrow ? 'Type a thought…' : 'Type a thought · @ to link a note · space - for a relation'"
+          :placeholder="
+            view === 'day'
+              ? narrow
+                ? 'TODO: … ~20m @11:00'
+                : 'TODO: … ~20m @11:00 · goes to Todos, or @ to link a note'
+              : narrow
+                ? 'Type a thought…'
+                : 'Type a thought · @ to link a note · space - for a relation'
+          "
           @input="onInput"
           @keydown="onKey"
           @keyup="syncCursor"
@@ -269,6 +332,7 @@ defineExpose({ focus })
       <div class="keys">
         <span><kbd>@</kbd> link note</span>
         <span><kbd>␣-</kbd> relation</span>
+        <span><kbd>~30m</kbd> <kbd>@11:00</kbd> after TODO:</span>
         <span><kbd>Tab</kbd> pick / go to notes</span>
         <span><kbd>Esc</kbd> close</span>
         <span><kbd>/</kbd> back to bar</span>

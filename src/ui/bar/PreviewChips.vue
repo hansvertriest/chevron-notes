@@ -1,8 +1,23 @@
+<script lang="ts">
+/** A chip after a node about its plan: an error, its estimate, its block, or that it joins today. */
+export interface PlanChip {
+  kind: 'err' | 'est' | 'time' | 'day'
+  text: string
+}
+</script>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ResolvedChain } from '../../parser'
 
-const props = defineProps<{ chain: ResolvedChain; message: string | null }>()
+const props = defineProps<{
+  chain: ResolvedChain
+  /** Per part of the chain, in the same order. */
+  planChips: PlanChip[][]
+  /** Shown in the Day view: the board the chain goes to. */
+  boardName: string | null
+  message: string | null
+}>()
 
 const summary = computed(() => {
   const r = props.chain.relationCount
@@ -18,6 +33,14 @@ const summary = computed(() => {
         <span v-else-if="p.status === 'ref'" class="chip ref" :class="p.labels.map((l) => `label-${l}`)" title="existing note">@ {{ p.display }}</span>
         <span v-else-if="p.status === 'reuse'" class="chip ref" :class="p.labels.map((l) => `label-${l}`)" title="same text as an existing note: reused">= {{ p.display }}</span>
         <span v-else-if="p.status === 'new'" class="chip new" :class="p.labels.map((l) => `label-${l}`)" title="new note">+ {{ p.display }}</span>
+        <span
+          v-for="(c, j) in planChips[i] ?? []"
+          :key="`p${j}`"
+          class="chip plan"
+          :class="c.kind"
+          :title="c.kind === 'day' ? 'added to today’s plan' : c.kind === 'time' ? 'planned block' : undefined"
+          >{{ c.text }}</span
+        >
       </template>
       <template v-else>
         <span v-if="p.status === 'unknown'" class="chip err" title="unknown relation: you’ll define it on ↵">? {{ p.name }}</span>
@@ -33,7 +56,9 @@ const summary = computed(() => {
         </span>
       </template>
     </template>
-    <span class="sum">{{ summary }}</span>
+    <span class="sum"
+      ><span v-if="boardName" class="board" title="the board this goes to">→ {{ boardName }} · </span>{{ summary }}</span
+    >
     <span v-if="message" class="msg">{{ message }}</span>
   </div>
 </template>
@@ -85,6 +110,26 @@ const summary = computed(() => {
 .chip.err {
   border-color: var(--negative);
   color: var(--negative);
+}
+.chip.plan {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+.chip.plan.err {
+  border-color: var(--negative);
+  color: var(--negative);
+  white-space: normal;
+}
+.chip.plan.time {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.chip.plan.day {
+  border-color: var(--todo);
+  color: var(--todo);
+}
+.board {
+  color: var(--ink);
 }
 .chip.rel {
   border: 0;

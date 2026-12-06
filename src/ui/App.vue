@@ -19,6 +19,7 @@ import Sketch from './chrome/Sketch.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
+import { createBarActions } from './state/barActions'
 import { BOARD_STORE, createBoardStore } from './state/boardStore'
 import { createDayStore, DAY_STORE } from './state/dayStore'
 import { createTodoActions } from './state/todoActions'
@@ -28,8 +29,10 @@ const props = defineProps<{ repository: BoardRepository; dayRepository: DayRepos
 
 const store = createBoardStore(props.repository)
 provide(BOARD_STORE, store)
-const dayStore = createDayStore(props.dayRepository, store, createTodoActions(store, props.repository))
+const todoActions = createTodoActions(store, props.repository)
+const dayStore = createDayStore(props.dayRepository, store, todoActions)
 provide(DAY_STORE, dayStore)
+const barActions = createBarActions(store, dayStore, todoActions)
 const board = store.board
 
 /* ---------- layout and camera ---------- */
@@ -100,8 +103,17 @@ function switchView(v: View) {
   corner.value = null
 }
 
-// Today is loaded (and created, with carry-over) the first time it is needed.
-watch(view, (v) => v === 'day' && void dayStore.ensureLoaded(), { immediate: true })
+// Today is loaded (and created, with carry-over) the first time it is needed,
+// and the Todos board read so the bar can preview standalone todos against it.
+watch(
+  view,
+  (v) => {
+    if (v !== 'day') return
+    void dayStore.ensureLoaded()
+    void barActions.loadTodosBoard()
+  },
+  { immediate: true },
+)
 
 /** Another device may have changed today: refetch when the app comes back into view. */
 function onReturn() {
@@ -306,6 +318,8 @@ onBeforeUnmount(() => {
     <CommandBar
       ref="bar"
       :ready="store.loadState.value === 'ready'"
+      :view="view"
+      :actions="barActions"
       @highlight="(ids) => (highlighted = new Set(ids))"
       @peek="onPeek"
       @submitted="onSubmitted"
