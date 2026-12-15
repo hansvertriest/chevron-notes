@@ -3,8 +3,9 @@
  * positions.
  *
  * Each cluster (connected component) becomes a top-to-bottom tree. The root
- * is the cluster's oldest node, the tree is built breadth-first ignoring
- * edge direction, and every parent is centred over its children. Each
+ * is the cluster's first node, the tree is built breadth-first ignoring
+ * edge direction, siblings keep the order of `nodes`, and every parent is
+ * centred over its children. Each
  * subtree is as wide as it needs to be for its nodes and for the label on
  * the edge above each node, and each row as tall as its tallest node. Clusters sit side by side and wrap to a new row when
  * a row gets too wide.
@@ -21,7 +22,7 @@ export interface Size {
 }
 
 export interface LayoutGraph {
-  /** Node ids, oldest first. */
+  /** Node ids in order: a cluster's first node is its root, and siblings are placed in this order. */
   nodes: readonly string[]
   /** `labelWidth`: room the edge's label needs, reserved above the child it leads to. */
   edges: readonly { from: string; to: string; labelWidth?: number }[]
@@ -56,6 +57,8 @@ export interface Layout {
   /** Roots of clusters with more than one node (drawn in bold). */
   roots: Set<string>
   clusters: string[][]
+  /** Each parent's children, left to right. */
+  children: Record<string, string[]>
 }
 
 /** Label width per unordered node pair, the widest when there are several edges. */
@@ -182,7 +185,7 @@ function layoutTree(
     positions[id] = { x: Math.min(Math.max(mid, left + own / 2), left + w - own / 2), y }
   }
   place(root, 0)
-  return { positions, width, height }
+  return { positions, width, height, children }
 }
 
 export function layoutClusters(graph: LayoutGraph, options: LayoutOptions = DEFAULT_LAYOUT): Layout {
@@ -193,6 +196,7 @@ export function layoutClusters(graph: LayoutGraph, options: LayoutOptions = DEFA
   const labels = labelWidths(graph)
   const positions: Record<string, Point> = {}
   const roots = new Set<string>()
+  const children: Record<string, string[]> = {}
 
   let x = 0
   let y = 0
@@ -207,8 +211,9 @@ export function layoutClusters(graph: LayoutGraph, options: LayoutOptions = DEFA
       rowHeight = 0
     }
     for (const [id, p] of Object.entries(tree.positions)) positions[id] = { x: p.x + x, y: p.y + y }
+    for (const [id, kids] of tree.children) if (kids.length) children[id] = kids
     x += tree.width + options.clusterGap
     rowHeight = Math.max(rowHeight, tree.height)
   }
-  return { positions, roots, clusters }
+  return { positions, roots, clusters, children }
 }

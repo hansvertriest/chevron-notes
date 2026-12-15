@@ -207,6 +207,35 @@ The board name in the top-left opens the board list: switch boards, or create,
 rename and delete one. The open board's id is in the URL (`#<id>`), so a link
 or a reload opens the same board.
 
+## Inboxes
+
+A board covers a topic. Two inboxes keep loose thoughts out of the way until
+you know where they go:
+
+- **The Inbox board** is the home page: the app opens on it unless the URL
+  names another board. It is built in, always first in the board list, and
+  can't be renamed or deleted. The round `+` at the bottom right (Alt+N) adds a note
+  to it from any board.
+- **Every board's inbox** is a dashed box below the graph holding the board's
+  notes that aren't linked to anything yet (Alt+I pans to it). Open one and
+  press *Link from the bar* to start a chain from it, or *Move to…* to send it
+  to another board's inbox. Once it has a relation it joins the graph.
+
+## Links between boards
+
+Any note can link to a note on another board: open the note and choose
+*Link to another board…*, then pick a relation, a board and a note. The note
+from the other board shows up as a faded ghost card with its board's name;
+tap it to go there. A dotted line is a cross-board link.
+
+*Move to…* works on any note, or on its whole graph (every note it is connected to on this board). Relations inside a moved graph stay relations. Relations to notes that stay behind don't get lost: they become
+cross-board links to the notes they pointed to, and its cross-board links go
+with it. A link that ends up within one board becomes a normal relation again.
+A todo on today's plan follows its note to the other board.
+
+Cross-board links are stored in their own file next to the boards,
+`data/boards/cross-board.links.json`.
+
 ```sh
 npm test         # Vitest: domain, parser, layout, storage, API, stores, reminders
 npm run typecheck
@@ -223,11 +252,15 @@ npm run typecheck
 | `/` `Esc` | anywhere | back to the bar |
 | `Alt+L` | canvas | open questions and TODOs |
 | `Alt+G` | canvas | sketch pad |
+| `Alt+I` | canvas | pan to the board's inbox |
+| `Alt+N` | canvas | quick note to the Inbox |
 | `Alt+D` | anywhere | switch between Canvas and Day |
 | `Esc` | Day view | dismiss the block-end reminder, then close the review |
 | `/now` `/stop` `/next` `/done` `/today` `/wrap` | bar | the todo commands (see above) |
 
-Drag to pan, scroll to zoom.
+Drag to pan, scroll to zoom. Drag a note that has siblings (notes under the
+same parent) to put it before or after one of them; with touch, hold it a
+moment first. A blue line shows where it will go.
 
 ## Layout of the code
 

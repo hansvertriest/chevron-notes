@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import type { ChainResult, NoteId, RelationId, TodoRef } from '../domain'
-import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, type Point, type Size } from '../layout'
+import { isInbox, looseNotes, type ChainResult, type NoteId, type NoteRef, type RelationId, type TodoRef } from '../domain'
+import { boundsOf, clusterRoots, DEFAULT_LAYOUT, edgeGeometry, layoutClusters, layoutInbox, type Point, type Size } from '../layout'
 import type { BoardRepository, DayRepository } from '../storage'
 import CommandBar from './bar/CommandBar.vue'
 import BoardCanvas from './canvas/BoardCanvas.vue'
@@ -18,6 +18,7 @@ import ToneLegend from './chrome/ToneLegend.vue'
 import ViewSwitch, { type View } from './chrome/ViewSwitch.vue'
 import DayView from './day/DayView.vue'
 import Sketch from './chrome/Sketch.vue'
+import QuickCapture from './chrome/QuickCapture.vue'
 import NoteEditor from './edit/NoteEditor.vue'
 import RelationEditor from './edit/RelationEditor.vue'
 import { useAnimatedPositions } from './motion/useAnimatedPositions'
@@ -35,6 +36,7 @@ const store = createBoardStore(props.repository)
 provide(BOARD_STORE, store)
 const todoActions = createTodoActions(store, props.repository)
 const dayStore = createDayStore(props.dayRepository, store, todoActions)
+store.onMove(dayStore.notesMoved)
 provide(DAY_STORE, dayStore)
 const barActions = createBarActions(store, dayStore, todoActions)
 const reminders = createReminders(dayStore)
@@ -43,22 +45,54 @@ runReminders(reminders)
 const board = store.board
 
 /* ---------- layout and camera ---------- */
-const graph = computed(() => ({
-  nodes: board.value.notes.map((n) => n.id),
-  edges: board.value.relations.map((r) => {
-    const type = board.value.relationTypes.find((t) => t.id === r.typeId)
-    // Plain links have no label; the layout keeps room for every other label.
-    return { from: r.from, to: r.to, labelWidth: type && !type.plain ? measureLabel(type.canonical) : 0 }
+// Notes without a relation are the board's inbox: laid out in a box below the graph.
+const loose = computed(() => new Set(looseNotes(board.value, store.links.value).map((n) => n.id)))
+
+// A note on another board that a note here links to is drawn here as a ghost,
+// once per far note, joined to the graph by the cross-board link.
+const ghostId = (far: NoteRef) => `ghost:${far.boardId}:${far.noteId}`
+const ghosts = computed(() => {
+  const seen = new Map<string, { id: string; text: string; boardName: string; far: NoteRef }>()
+  for (const c of store.crossLinks.value) {
+    const id = ghostId(c.far)
+    if (!seen.has(id)) seen.set(id, { id, text: c.text ?? (c.loaded ? '(deleted note)' : '…'), boardName: c.boardName, far: c.far })
+  }
+  return [...seen.values()]
+})
+const crossEdges = computed(() =>
+  store.crossLinks.value.map((c) => {
+    const ghost = ghostId(c.far)
+    return { id: c.link.id, from: c.fromHere ? c.noteId : ghost, to: c.fromHere ? ghost : c.noteId, noteId: c.noteId, type: c.link.type }
   }),
+)
+
+const graph = computed(() => ({
+  nodes: [...board.value.notes.filter((n) => !loose.value.has(n.id)).map((n) => n.id), ...ghosts.value.map((g) => g.id)],
+  edges: [
+    ...board.value.relations.map((r) => {
+      const type = board.value.relationTypes.find((t) => t.id === r.typeId)
+      // Plain links have no label; the layout keeps room for every other label.
+      return { from: r.from, to: r.to, labelWidth: type && !type.plain ? measureLabel(type.canonical) : 0 }
+    }),
+    ...crossEdges.value.map((e) => ({ from: e.from, to: e.to, labelWidth: e.type.plain ? 0 : measureLabel(e.type.canonical) })),
+  ],
 }))
 // Roots are bold, and bold text is wider, so they are known before measuring.
 const sizes = computed(() => {
   const roots = clusterRoots(graph.value)
-  return Object.fromEntries(board.value.notes.map((n) => [n.id, measureNote(n.text, roots.has(n.id))]))
+  return Object.fromEntries([
+    ...board.value.notes.map((n) => [n.id, measureNote(n.text, roots.has(n.id))]),
+    ...ghosts.value.map((g) => [g.id, measureNote(g.text, false)]),
+  ])
 })
 const sizeOf = (id: NoteId): Size => sizes.value[id] ?? DEFAULT_LAYOUT.defaultSize
 const layout = computed(() => layoutClusters({ ...graph.value, sizes: sizes.value }))
-const target = computed(() => layout.value.positions)
+const inbox = computed(() => {
+  const g = layout.value.positions
+  const graphBounds = boundsOf(Object.keys(g).map((id) => ({ at: g[id]!, size: sizeOf(id) })))
+  return layoutInbox([...loose.value], sizes.value, graphBounds)
+})
+const target = computed(() => ({ ...layout.value.positions, ...inbox.value?.positions }))
 const shown = useAnimatedPositions(target)
 const cam = useCamera()
 
@@ -153,6 +187,19 @@ async function showTodo(ref: TodoRef) {
   if (board.value.notes.some((n) => n.id === ref.noteId)) showNote(ref.noteId)
 }
 
+/** Opens the board a ghost is on, at its note. */
+async function openGhost(far: NoteRef) {
+  editing.value = null
+  if (!(await store.open(far.boardId))) return
+  onSwitched()
+  fitted = far.boardId
+  await nextTick()
+  const p = target.value[far.noteId]
+  if (p) cam.set(cam.centring(p))
+  highlighted.value = new Set([far.noteId])
+  window.setTimeout(() => (highlighted.value = new Set()), 2000)
+}
+
 /** Another board is open: nothing marked or edited carries over. */
 function onSwitched() {
   editing.value = null
@@ -228,6 +275,20 @@ const editorAnchor = computed<Point | null>(() => {
     : null
 })
 
+/* ---------- inboxes ---------- */
+const capturing = ref(false)
+
+/** From a note in the inbox: start a chain from it in the bar. */
+function linkFrom(text: string) {
+  editing.value = null
+  bar.value?.startFrom(text)
+}
+
+function showInbox() {
+  const b = inbox.value?.box
+  if (b) cam.animateTo(cam.fitting(b))
+}
+
 /* ---------- corner panels ---------- */
 type Corner = 'sketch' | 'labels'
 const corner = ref<Corner | null>(null)
@@ -261,6 +322,12 @@ function onGlobalKey(e: KeyboardEvent) {
       reviewOpen.value = false
       return
     }
+  }
+  if (e.altKey && view.value === 'canvas' && (e.code === 'KeyI' || e.code === 'KeyN')) {
+    e.preventDefault()
+    if (e.code === 'KeyI') showInbox()
+    else capturing.value = !capturing.value
+    return
   }
   const panel = e.altKey && view.value === 'canvas' ? CORNER_KEYS[e.code] : undefined
   if (panel) {
@@ -302,6 +369,10 @@ onBeforeUnmount(() => {
       :positions="shown"
       :sizes="sizes"
       :roots="layout.roots"
+      :children="layout.children"
+      :ghosts="ghosts"
+      :cross-edges="crossEdges"
+      :inbox="inbox ? { box: inbox.box, count: loose.size, title: isInbox(board) ? 'Unsorted' : 'Inbox' } : null"
       :fresh="fresh"
       :highlighted="marked"
       :unsaved="store.unsavedNoteIds.value"
@@ -310,6 +381,8 @@ onBeforeUnmount(() => {
       :cam="cam"
       @open-note="openNote"
       @open-relation="openRelation"
+      @open-ghost="openGhost"
+      @reorder="store.reorderNote"
       @back-to-bar="focusBar"
       @background-down="closeEditor"
     />
@@ -317,7 +390,7 @@ onBeforeUnmount(() => {
     <template v-if="view === 'canvas'">
       <BoardOverlay
         :load="store.loadState.value"
-        :empty="board.notes.length === 0"
+        :empty="board.notes.length === 0 && !isInbox(board)"
         :error="store.loadError.value"
       />
       <BoardSwitcher @switched="onSwitched" />
@@ -325,6 +398,7 @@ onBeforeUnmount(() => {
       <SaveStatus :load="store.loadState.value" :save="store.saveState.value" />
       <LabelOverview :open="corner === 'labels'" @toggle="toggleCorner('labels')" @show="showNote" />
       <Sketch :open="corner === 'sketch'" @toggle="toggleCorner('sketch')" />
+      <QuickCapture :open="capturing" @toggle="capturing = !capturing" />
 
       <NoteEditor
         v-if="editing?.kind === 'note' && editorAnchor"
@@ -336,6 +410,7 @@ onBeforeUnmount(() => {
         :below="(sizeOf(editing.id).height / 2) * cam.camera.value.s + 8"
         @close="(deleted) => closeNoteEditor((editing as { id: NoteId }).id, deleted)"
         @open-relation="openRelation"
+        @link="linkFrom"
       />
       <RelationEditor
         v-if="editing?.kind === 'relation' && editorAnchor"

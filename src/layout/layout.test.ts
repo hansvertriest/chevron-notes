@@ -41,6 +41,20 @@ describe('layoutClusters', () => {
     expect(positions.a!.x).toBe((positions.b!.x + positions.c!.x) / 2)
   })
 
+  it('places siblings in the order of the nodes and reports each parent’s children', () => {
+    const edges = [
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'c' },
+      { from: 'a', to: 'd' },
+    ]
+    const before = layoutClusters({ nodes: ['a', 'b', 'c', 'd'], edges })
+    expect(before.children).toEqual({ a: ['b', 'c', 'd'] })
+    const after = layoutClusters({ nodes: ['a', 'd', 'b', 'c'], edges })
+    expect(after.children).toEqual({ a: ['d', 'b', 'c'] })
+    expect(after.positions.d!.x).toBe(before.positions.b!.x)
+    expect(after.roots).toEqual(new Set(['a']))
+  })
+
   it('sizes subtrees and rows to the nodes in them', () => {
     const sizes: Record<string, Size> = {
       root: { width: 60, height: 30 },

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { DomainError, type BoardId } from '../../domain'
+import { DomainError, INBOX_ID, isInbox, type BoardId } from '../../domain'
 import { useBoardStore } from '../state/boardStore'
 
 /**
@@ -21,11 +21,13 @@ const nameInput = ref<HTMLInputElement>()
 
 const current = computed(() => store.board.value)
 const ready = computed(() => store.loadState.value === 'ready')
-/** The open board is listed even before its first save. */
+/** The Inbox first, then the open board (listed even before its first save), then the rest. */
 const list = computed(() => {
   const others = store.boards.value.filter((b) => b.id !== current.value.id)
-  return ready.value ? [{ id: current.value.id, name: current.value.name }, ...others] : store.boards.value
+  const all = ready.value ? [{ id: current.value.id, name: current.value.name }, ...others] : store.boards.value
+  return [...all.filter((b) => isInbox(b.id)), ...all.filter((b) => !isInbox(b.id))]
 })
+const onInbox = computed(() => isInbox(current.value))
 const notes = computed(() => current.value.notes.length)
 
 function toggle() {
@@ -101,7 +103,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside, tru
       <ul>
         <li v-for="b in list" :key="b.id">
           <button role="menuitemradio" :aria-checked="b.id === current.id" :class="{ on: b.id === current.id }" @click="pick(b.id)">
-            {{ b.name }}
+            {{ b.name }}<span v-if="b.id === INBOX_ID" class="count">{{ store.inboxCount.value }}</span>
           </button>
         </li>
       </ul>
@@ -110,12 +112,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside, tru
 
       <div v-if="mode === 'menu'" class="actions">
         <button role="menuitem" @click="startForm('new')">+ New board</button>
-        <button role="menuitem" :disabled="!ready" @click="startForm('rename')">Rename</button>
-        <button role="menuitem" class="del" :disabled="!ready" @click="startForm('delete')">Delete…</button>
+        <template v-if="!onInbox">
+          <button role="menuitem" :disabled="!ready" @click="startForm('rename')">Rename</button>
+          <button role="menuitem" class="del" :disabled="!ready" @click="startForm('delete')">Delete…</button>
+        </template>
       </div>
 
       <form v-else-if="mode === 'new' || mode === 'rename'" class="form" @submit.prevent="submit">
-        <input ref="nameInput" v-model="name" :placeholder="mode === 'new' ? 'New board name' : 'Board name'" maxlength="80" />
+        <input ref="nameInput" v-model="name" :placeholder="mode === 'new' ? 'New topic, e.g. Hiring' : 'Board name'" maxlength="80" />
         <div class="row">
           <button type="submit" class="btn primary">{{ mode === 'new' ? 'Create' : 'Rename' }}</button>
           <button type="button" class="btn" @click="mode = 'menu'">Cancel</button>
@@ -218,6 +222,17 @@ ul {
 .actions button:disabled {
   color: var(--muted);
   cursor: default;
+}
+.count {
+  float: right;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  text-align: center;
 }
 .actions .del {
   color: var(--negative);

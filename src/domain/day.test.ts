@@ -19,6 +19,7 @@ import {
   fitBlock,
   planBlock,
   reconcile,
+  moveRefs,
   refreshText,
   repairSessions,
   removeItem,
@@ -96,6 +97,14 @@ describe('adding and planning', () => {
     plan = refreshText(plan, ref('a'), 'Renamed')
     expect(itemByRef(plan, ref('a'))!.text).toBe('Renamed')
     expect(plan.items[0]).toMatchObject({ block: null, sessions: [], doneAt: null, carry: true, priorMinutes: 0 })
+  })
+
+  it('follows todos whose notes moved to another board', () => {
+    const { ctx } = clock()
+    const plan = dayWith(ctx, 'a', 'b')
+    const moved = moveRefs(plan, 'b1', 'b2', new Map([['a', 'x']]))
+    expect(moved.items.map((i) => i.ref)).toEqual([ref('x', 'b2'), ref('b')])
+    expect(moveRefs(plan, 'b2', 'b3', new Map([['a', 'x']]))).toBe(plan)
   })
 
   it('fitBlock gives the block as saved, so the bar can show it first', () => {

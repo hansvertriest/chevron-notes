@@ -1,4 +1,4 @@
-import { DAY_SCHEMA_VERSION, isLocalDate, repairSessions, SCHEMA_VERSION, type Board, type DayPlan, type LocalDate } from '../domain'
+import { DAY_SCHEMA_VERSION, isLocalDate, LINKS_SCHEMA_VERSION, repairSessions, SCHEMA_VERSION, type Board, type CrossLinks, type DayPlan, type LocalDate } from '../domain'
 import { RepositoryError, type BoardSummary } from './BoardRepository'
 import type { TodoIndexEntry } from './DayRepository'
 
@@ -135,6 +135,27 @@ export function parseTodoIndex(data: unknown): TodoIndexEntry[] {
 const isString = (v: unknown): v is string => typeof v === 'string'
 const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isNullable = (v: unknown, check: (v: unknown) => boolean) => v === null || check(v)
+
+/** The cross-board links from the API, checked. */
+export function parseLinks(data: unknown): CrossLinks {
+  const ref = (r: unknown) => isObject(r) && typeof r.boardId === 'string' && typeof r.noteId === 'string'
+  const ok =
+    isObject(data) &&
+    data.schemaVersion === LINKS_SCHEMA_VERSION &&
+    Array.isArray(data.links) &&
+    data.links.every(
+      (l) =>
+        isObject(l) &&
+        typeof l.id === 'string' &&
+        isObject(l.type) &&
+        typeof l.type.canonical === 'string' &&
+        typeof l.type.inverse === 'string' &&
+        ref(l.from) &&
+        ref(l.to),
+    )
+  if (!ok) throw new RepositoryError('The cross-board links are malformed.')
+  return data as unknown as CrossLinks
+}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)

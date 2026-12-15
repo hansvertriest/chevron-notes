@@ -1,6 +1,7 @@
 import { newUuid } from './ids'
 import { checkRelationTypeDraft, STARTER_RELATION_TYPES, type RelationTypeDraft } from './relationTypes'
 import {
+  INBOX_ID,
   SCHEMA_VERSION,
   LABELS,
   type Board,
@@ -212,6 +213,7 @@ export function applyChain(board: Board, plan: ChainPlan, ctx: Context): ChainRe
 export function renameBoard(board: Board, name: string): Board {
   const n = name.trim()
   if (!n) throw new DomainError('A board needs a name.')
+  if (board.id === INBOX_ID) throw new DomainError('The Inbox can’t be renamed.')
   return { ...board, name: n }
 }
 
@@ -222,6 +224,16 @@ export function updateNoteText(board: Board, id: NoteId, text: string): Board {
   const same = findNoteByText(board, t)
   if (same && same.id !== id) throw new DomainError('Another note already has this text.')
   return { ...board, notes: board.notes.map((n) => (n.id === id ? { ...n, text: t } : n)) }
+}
+
+/** Puts a note right before or after another one; the layout places siblings in this order. */
+export function reorderNote(board: Board, id: NoteId, beside: NoteId, after: boolean): Board {
+  const note = noteById(board, id)
+  if (!note || !noteById(board, beside)) throw new DomainError('That note no longer exists.')
+  if (id === beside) return board
+  const rest = board.notes.filter((n) => n.id !== id)
+  const at = rest.findIndex((n) => n.id === beside) + (after ? 1 : 0)
+  return { ...board, notes: [...rest.slice(0, at), note, ...rest.slice(at)] }
 }
 
 export function setNoteLabels(board: Board, id: NoteId, labels: readonly Label[]): Board {

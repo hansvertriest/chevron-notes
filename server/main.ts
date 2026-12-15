@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path'
 import { createApi } from './app.ts'
+import { JsonFile } from './jsonFile.ts'
 import { BOARD_ID, DAY_ID, JsonFolder } from './jsonFolder.ts'
 
 const port = Number(process.env.CHEVRON_API_PORT ?? 5174)
@@ -11,6 +12,6 @@ const days = new JsonFolder(join(dataDir, 'days'), DAY_ID)
 const adopted = await boards.adopt(join(dataDir, 'board.json'))
 if (adopted) console.log(`Moved data/board.json to ${join(boards.dir, `${adopted}.json`)}`)
 
-createApi({ boards, days }).listen(port, '127.0.0.1', () => {
+createApi({ boards, days, links: new JsonFile(join(boards.dir, 'cross-board.links.json')) }).listen(port, '127.0.0.1', () => {
   console.log(`chevron-notes API on http://127.0.0.1:${port} · boards: ${boards.dir} · days: ${days.dir}`)
 })

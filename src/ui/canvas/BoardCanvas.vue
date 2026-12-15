@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { Board, NoteId, RelationId, Tone } from '../../domain'
-import { DEFAULT_LAYOUT, edgeGeometry, type Point, type Size } from '../../layout'
+import type { Board, CrossLinkType, NoteId, NoteRef, RelationId, Tone } from '../../domain'
+import { DEFAULT_LAYOUT, edgeGeometry, type Bounds, type Point, type Size } from '../../layout'
 import { useCanvasGestures } from './gestures'
+import GhostCard from './GhostCard.vue'
 import NoteCard from './NoteCard.vue'
 import type { CameraControls } from './useCamera'
 
@@ -11,6 +12,14 @@ const props = defineProps<{
   positions: Record<string, Point>
   sizes: Record<string, Size>
   roots: Set<NoteId>
+  /** Each parent's children, left to right, as laid out. */
+  children: Record<string, string[]>
+  /** The board's inbox: the box its unlinked notes sit in, below the graph. */
+  inbox: { box: Bounds; count: number; title: string } | null
+  /** Notes on other boards that notes here link to, by layout id. */
+  ghosts: { id: string; text: string; boardName: string; far: NoteRef }[]
+  /** Cross-board links, between a note here and a ghost. `noteId` is the note here. */
+  crossEdges: { id: string; from: string; to: string; noteId: NoteId; type: CrossLinkType }[]
   fresh: Set<string>
   highlighted: Set<NoteId>
   unsaved: Set<NoteId>
@@ -22,23 +31,38 @@ const props = defineProps<{
 const emit = defineEmits<{
   openNote: [id: NoteId, armDelete: boolean]
   openRelation: [id: RelationId]
+  openGhost: [far: NoteRef]
+  reorder: [id: NoteId, beside: NoteId, after: boolean]
   backToBar: []
   backgroundDown: []
 }>()
 
 const TONES: Tone[] = ['positive', 'negative', 'caution', 'neutral']
 
-const edges = computed(() =>
-  props.board.relations.flatMap((r) => {
-    const a = props.positions[r.from]
-    const b = props.positions[r.to]
+const edges = computed(() => {
+  const size = (id: string) => props.sizes[id] ?? DEFAULT_LAYOUT.defaultSize
+  const geometry = (from: string, to: string) => {
+    const a = props.positions[from]
+    const b = props.positions[to]
+    return a && b ? edgeGeometry({ at: a, size: size(from) }, { at: b, size: size(to) }, DEFAULT_LAYOUT.rowGap) : null
+  }
+  const own = props.board.relations.flatMap((r) => {
     const type = props.board.relationTypes.find((t) => t.id === r.typeId)
-    if (!a || !b || !type) return []
-    const size = (id: string) => props.sizes[id] ?? DEFAULT_LAYOUT.defaultSize
-    const geo = edgeGeometry({ at: a, size: size(r.from) }, { at: b, size: size(r.to) }, DEFAULT_LAYOUT.rowGap)
-    return [{ id: r.id, type, geo }]
-  }),
-)
+    const geo = geometry(r.from, r.to)
+    return type && geo ? [{ id: r.id, type, geo, cross: null as NoteId | null }] : []
+  })
+  const cross = props.crossEdges.flatMap((e) => {
+    const geo = geometry(e.from, e.to)
+    return geo ? [{ id: e.id, type: e.type, geo, cross: e.noteId as NoteId | null }] : []
+  })
+  return [...own, ...cross]
+})
+
+/** A cross-board link opens its note here; a relation opens the relation editor. */
+function openEdge(e: { id: string; cross: NoteId | null }) {
+  if (e.cross) emit('openNote', e.cross, false)
+  else emit('openRelation', e.id)
+}
 
 /** The SVG covers every node with some margin; its content is shifted so world (0,0) stays at (0,0). */
 const svgBox = computed(() => {
@@ -58,7 +82,53 @@ const worldStyle = computed(() => {
 
 /* ---------- pan and zoom ---------- */
 const frame = ref<HTMLElement>()
-const gestures = useCanvasGestures(frame, props.cam, () => emit('backgroundDown'))
+/* ---------- moving a note among its siblings ---------- */
+/** `at` is where the note's centre is while it moves: the pointer, plus where on the note it was grabbed. */
+const moving = ref<{ id: NoteId; at: Point; grab: Point } | null>(null)
+
+/** The note's siblings that are notes here (ghosts stay put), left to right, itself included. */
+const siblingsOf = (id: NoteId) =>
+  (Object.values(props.children).find((kids) => kids.includes(id)) ?? []).filter((k) => props.board.notes.some((n) => n.id === k))
+
+const toWorld = (p: Point): Point => {
+  const c = props.cam.camera.value
+  return { x: (p.x - c.x) / c.s, y: (p.y - c.y) / c.s }
+}
+
+/** Where the moving note would land: before `beside`, or after it when `after`, and the gap to mark. */
+const slot = computed(() => {
+  if (!moving.value) return null
+  const { id, at } = moving.value
+  const siblings = siblingsOf(id)
+  const others = siblings.filter((k) => k !== id)
+  const next = others.findIndex((k) => props.positions[k]!.x > at.x)
+  const beside = others[next === -1 ? others.length - 1 : next]!
+  const after = next === -1
+  const order = next === -1 ? [...others, id] : [...others.slice(0, next), id, ...others.slice(next)]
+  const edge = (k: string, side: 1 | -1) => props.positions[k]!.x + (side * (props.sizes[k] ?? DEFAULT_LAYOUT.defaultSize).width) / 2
+  const gap = DEFAULT_LAYOUT.siblingGap / 2
+  const x =
+    next === -1 ? edge(others.at(-1)!, 1) + gap : next === 0 ? edge(others[0]!, -1) - gap : (edge(others[next - 1]!, 1) + edge(others[next]!, -1)) / 2
+  const row = props.positions[beside]!
+  const height = (props.sizes[beside] ?? DEFAULT_LAYOUT.defaultSize).height
+  return { beside, after, changed: order.some((k, i) => k !== siblings[i]), mark: { x, y: row.y - height / 2, height } }
+})
+
+const gestures = useCanvasGestures(frame, props.cam, () => emit('backgroundDown'), {
+  movable: (id) => siblingsOf(id).length > 1,
+  move(id, at) {
+    const p = toWorld(at)
+    const centre = props.positions[id]!
+    const grab = moving.value?.grab ?? { x: centre.x - p.x, y: centre.y - p.y }
+    moving.value = { id, at: { x: p.x + grab.x, y: p.y + grab.y }, grab }
+  },
+  drop(id) {
+    const s = slot.value
+    moving.value = null
+    if (s?.changed) emit('reorder', id, s.beside, s.after)
+  },
+  cancel: () => (moving.value = null),
+})
 const dragging = gestures.dragging
 
 let observer: ResizeObserver | undefined
@@ -99,6 +169,19 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
     @wheel.prevent="gestures.onWheel"
   >
     <div class="world" :style="worldStyle">
+      <div
+        v-if="inbox"
+        class="inbox-box"
+        :style="{
+          left: `${inbox.box.minX}px`,
+          top: `${inbox.box.minY}px`,
+          width: `${inbox.box.maxX - inbox.box.minX}px`,
+          height: `${inbox.box.maxY - inbox.box.minY}px`,
+        }"
+      >
+        <span>{{ inbox.title }} · {{ inbox.count }}</span>
+        <span class="sub">not linked yet</span>
+      </div>
       <svg
         class="edges"
         :style="{ left: `${svgBox.minX}px`, top: `${svgBox.minY}px` }"
@@ -123,14 +206,14 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           </marker>
         </defs>
         <g :transform="`translate(${-svgBox.minX}, ${-svgBox.minY})`">
-          <g v-for="e in edges" :key="e.id" :class="[`tone-${e.type.tone}`, { selected: e.id === selectedRelation }]">
+          <g v-for="e in edges" :key="e.id" :class="[`tone-${e.type.tone}`, { selected: e.id === selectedRelation, cross: e.cross }]">
             <path
               class="line"
               :d="e.geo.d"
               :marker-end="`url(#arrow-${e.type.tone})`"
               :stroke-dasharray="e.type.plain ? '4 4' : undefined"
             />
-            <path class="hit" :d="e.geo.d" @click.stop="emit('openRelation', e.id)" />
+            <path class="hit" :d="e.geo.d" @click.stop="openEdge(e)" />
           </g>
         </g>
       </svg>
@@ -143,18 +226,29 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           :style="{ left: `${e.geo.label.x}px`, top: `${e.geo.label.y}px` }"
           :data-relation="e.id"
           tabindex="0"
-          @click.stop="emit('openRelation', e.id)"
-          @keydown="onLabelKey($event, e.id)"
+          @click.stop="openEdge(e)"
+          @keydown="e.cross ? $event.key === 'Enter' && openEdge(e) : onLabelKey($event, e.id)"
         >
           <span>{{ e.type.canonical }}</span>
         </div>
       </template>
 
+      <template v-for="g in ghosts" :key="g.id">
+        <GhostCard
+          v-if="positions[g.id]"
+          :text="g.text"
+          :board-name="g.boardName"
+          :at="positions[g.id]!"
+          :size="sizes[g.id] ?? DEFAULT_LAYOUT.defaultSize"
+          @open="emit('openGhost', g.far)"
+        />
+      </template>
       <template v-for="n in board.notes" :key="n.id">
         <NoteCard
           v-if="positions[n.id]"
+          :class="{ moving: moving?.id === n.id }"
           :note="n"
-          :at="positions[n.id]!"
+          :at="moving?.id === n.id ? moving.at : positions[n.id]!"
           :size="sizes[n.id] ?? DEFAULT_LAYOUT.defaultSize"
           :root="roots.has(n.id)"
           :fresh="fresh.has(n.id)"
@@ -165,6 +259,11 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           @back-to-bar="emit('backToBar')"
         />
       </template>
+      <div
+        v-if="slot?.changed"
+        class="drop-mark"
+        :style="{ left: `${slot.mark.x}px`, top: `${slot.mark.y}px`, height: `${slot.mark.height}px` }"
+      />
     </div>
   </div>
 </template>
@@ -181,11 +280,49 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
 .frame.dragging {
   cursor: grabbing;
 }
+.moving {
+  z-index: 2;
+  opacity: 0.85;
+  cursor: grabbing;
+  filter: drop-shadow(0 6px 14px rgb(0 0 0 / 0.18));
+}
+.drop-mark {
+  position: absolute;
+  z-index: 3;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
 .world {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
+}
+.inbox-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 9px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.inbox-box .sub {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.8;
 }
 .edges {
   position: absolute;
@@ -202,6 +339,10 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
 }
 .arrow {
   fill: var(--tone);
+}
+.cross .line {
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
 }
 .hit {
   fill: none;

@@ -9,6 +9,7 @@ import {
   nameFrom,
   relationsOf,
   renameBoard,
+  reorderNote,
   searchNotes,
   setNoteEstimate,
   setNoteLabels,
@@ -230,6 +231,19 @@ describe('editing', () => {
     expect(swapped.relations[0]).toMatchObject({ from: b.id, to: a.id })
     expect(nameFrom(board, rel, a.id)).toBe('blocked-by')
     expect(nameFrom(board, rel, b.id)).toBe('blocks')
+  })
+})
+
+describe('reorderNote', () => {
+  it('puts a note before or after another and keeps the rest in order', () => {
+    const { ctx, board } = fresh()
+    const b = ['a', 'b', 'c', 'd'].reduce((x, t) => applyChain(x, { nodes: chain(t), links: [] }, ctx).board, board)
+    const [a, , c, d] = b.notes
+    const texts = (x: typeof b) => x.notes.map((n) => n.text)
+    expect(texts(reorderNote(b, d!.id, c!.id, false))).toEqual(['a', 'b', 'd', 'c'])
+    expect(texts(reorderNote(b, a!.id, c!.id, true))).toEqual(['b', 'c', 'a', 'd'])
+    expect(reorderNote(b, a!.id, a!.id, true)).toBe(b)
+    expect(() => reorderNote(b, a!.id, 'gone', false)).toThrow(DomainError)
   })
 })
 
