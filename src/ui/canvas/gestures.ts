@@ -5,7 +5,9 @@ import type { CameraControls } from './useCamera'
 /**
  * Pan and zoom by pointer, for mouse, pen and touch alike:
  *
- * - one pointer drags the canvas, starting anywhere, on notes too;
+ * - one pointer drags the canvas, starting anywhere, on notes too, except
+ *   that dragging a note that `notes.movable` allows moves that note: right
+ *   away with a mouse or pen, after holding it a moment with touch;
  * - two pointers pinch: zoom around their midpoint and follow it;
  * - the wheel (and a trackpad pinch) zooms around the cursor.
  *
@@ -14,6 +16,15 @@ import type { CameraControls } from './useCamera'
  */
 
 const DRAG_THRESHOLD = 6
+const HOLD_MS = 350
+
+/** Moving a note by dragging it. Points are relative to the frame. */
+export interface NoteMoves {
+  movable(id: string): boolean
+  move(id: string, at: Point): void
+  drop(id: string): void
+  cancel(): void
+}
 
 export interface PinchStep {
   /** Zoom factor since the last step. */
@@ -33,11 +44,25 @@ export function pinchStep(before: [Point, Point], after: [Point, Point]): PinchS
   return { factor: d0 > 0 ? dist(after) / d0 : 1, mid: m1, pan: { x: m1.x - m0.x, y: m1.y - m0.y } }
 }
 
-export function useCanvasGestures(frame: Ref<HTMLElement | undefined>, cam: CameraControls, onBackgroundDown: () => void) {
+export function useCanvasGestures(
+  frame: Ref<HTMLElement | undefined>,
+  cam: CameraControls,
+  onBackgroundDown: () => void,
+  notes: NoteMoves,
+) {
   const pointers = new Map<number, Point>()
   const dragging = ref(false)
   let start: Point | null = null
   let swallowClick = false
+  /** The note under the pointer that may move; `armed` once dragging moves it, `lifted` once it has. */
+  let held: { id: string; armed: boolean; lifted: boolean } | null = null
+  let holdTimer: number | undefined
+
+  function letGo() {
+    window.clearTimeout(holdTimer)
+    if (held?.lifted) notes.cancel()
+    held = null
+  }
 
   /** Capturing can fail when the pointer is already gone; panning works without it. */
   const capture = (id: number) => {
@@ -63,8 +88,22 @@ export function useCanvasGestures(frame: Ref<HTMLElement | undefined>, cam: Came
     if (pointers.size === 1) {
       start = local(e)
       swallowClick = false
+      const id = t.closest<HTMLElement>('.note')?.dataset.note
+      held = id && notes.movable(id) ? { id, armed: e.pointerType !== 'touch', lifted: false } : null
+      if (held && !held.armed) {
+        const pointerId = e.pointerId
+        holdTimer = window.setTimeout(() => {
+          if (!held || !start) return
+          held = { ...held, armed: true, lifted: true }
+          swallowClick = true
+          capture(pointerId)
+          navigator.vibrate?.(10)
+          notes.move(held.id, start)
+        }, HOLD_MS)
+      }
     } else {
       // A second finger: it's a pinch now, whatever the first one was on.
+      letGo()
       dragging.value = true
       swallowClick = true
       for (const id of pointers.keys()) capture(id)
@@ -86,8 +125,18 @@ export function useCanvasGestures(frame: Ref<HTMLElement | undefined>, cam: Came
       return
     }
 
+    if (held?.armed) {
+      if (!held.lifted && start && Math.hypot(now.x - start.x, now.y - start.y) < DRAG_THRESHOLD) return
+      if (!held.lifted) capture(e.pointerId)
+      held.lifted = true
+      swallowClick = true
+      pointers.set(e.pointerId, now)
+      return notes.move(held.id, now)
+    }
+
     if (!dragging.value) {
       if (!start || Math.hypot(now.x - start.x, now.y - start.y) < DRAG_THRESHOLD) return
+      letGo()
       dragging.value = true
       swallowClick = true
       capture(e.pointerId)
@@ -98,6 +147,11 @@ export function useCanvasGestures(frame: Ref<HTMLElement | undefined>, cam: Came
 
   function onPointerUp(e: PointerEvent) {
     pointers.delete(e.pointerId)
+    if (held?.lifted && e.type === 'pointerup') {
+      notes.drop(held.id)
+      held = null
+    }
+    letGo()
     if (pointers.size === 1) {
       // One finger left after a pinch: carry on panning from where it is.
       start = [...pointers.values()][0]!

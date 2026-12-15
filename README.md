@@ -258,7 +258,9 @@ npm run typecheck
 | `Esc` | Day view | dismiss the block-end reminder, then close the review |
 | `/now` `/stop` `/next` `/done` `/today` `/wrap` | bar | the todo commands (see above) |
 
-Drag to pan, scroll to zoom.
+Drag to pan, scroll to zoom. Drag a note that has siblings (notes under the
+same parent) to put it before or after one of them; with touch, hold it a
+moment first. A blue line shows where it will go.
 
 ## Layout of the code
 

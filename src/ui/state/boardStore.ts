@@ -26,6 +26,7 @@ import {
   renameBoard,
   deleteNote,
   deleteRelation,
+  reorderNote,
   setNoteEstimate,
   setNoteLabels,
   setRelationType,
@@ -438,6 +439,9 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     },
     setNoteLabels(id: NoteId, labels: Label[]) {
       change(setNoteLabels(board.value, id, labels))
+    },
+    reorderNote(id: NoteId, beside: NoteId, after: boolean) {
+      change(reorderNote(board.value, id, beside, after))
     },
     setNoteEstimate(id: NoteId, minutes: number | undefined) {
       change(setNoteEstimate(board.value, id, minutes))

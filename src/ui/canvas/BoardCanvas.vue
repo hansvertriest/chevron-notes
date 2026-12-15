@@ -12,6 +12,8 @@ const props = defineProps<{
   positions: Record<string, Point>
   sizes: Record<string, Size>
   roots: Set<NoteId>
+  /** Each parent's children, left to right, as laid out. */
+  children: Record<string, string[]>
   /** The board's inbox: the box its unlinked notes sit in, below the graph. */
   inbox: { box: Bounds; count: number; title: string } | null
   /** Notes on other boards that notes here link to, by layout id. */
@@ -30,6 +32,7 @@ const emit = defineEmits<{
   openNote: [id: NoteId, armDelete: boolean]
   openRelation: [id: RelationId]
   openGhost: [far: NoteRef]
+  reorder: [id: NoteId, beside: NoteId, after: boolean]
   backToBar: []
   backgroundDown: []
 }>()
@@ -79,7 +82,53 @@ const worldStyle = computed(() => {
 
 /* ---------- pan and zoom ---------- */
 const frame = ref<HTMLElement>()
-const gestures = useCanvasGestures(frame, props.cam, () => emit('backgroundDown'))
+/* ---------- moving a note among its siblings ---------- */
+/** `at` is where the note's centre is while it moves: the pointer, plus where on the note it was grabbed. */
+const moving = ref<{ id: NoteId; at: Point; grab: Point } | null>(null)
+
+/** The note's siblings that are notes here (ghosts stay put), left to right, itself included. */
+const siblingsOf = (id: NoteId) =>
+  (Object.values(props.children).find((kids) => kids.includes(id)) ?? []).filter((k) => props.board.notes.some((n) => n.id === k))
+
+const toWorld = (p: Point): Point => {
+  const c = props.cam.camera.value
+  return { x: (p.x - c.x) / c.s, y: (p.y - c.y) / c.s }
+}
+
+/** Where the moving note would land: before `beside`, or after it when `after`, and the gap to mark. */
+const slot = computed(() => {
+  if (!moving.value) return null
+  const { id, at } = moving.value
+  const siblings = siblingsOf(id)
+  const others = siblings.filter((k) => k !== id)
+  const next = others.findIndex((k) => props.positions[k]!.x > at.x)
+  const beside = others[next === -1 ? others.length - 1 : next]!
+  const after = next === -1
+  const order = next === -1 ? [...others, id] : [...others.slice(0, next), id, ...others.slice(next)]
+  const edge = (k: string, side: 1 | -1) => props.positions[k]!.x + (side * (props.sizes[k] ?? DEFAULT_LAYOUT.defaultSize).width) / 2
+  const gap = DEFAULT_LAYOUT.siblingGap / 2
+  const x =
+    next === -1 ? edge(others.at(-1)!, 1) + gap : next === 0 ? edge(others[0]!, -1) - gap : (edge(others[next - 1]!, 1) + edge(others[next]!, -1)) / 2
+  const row = props.positions[beside]!
+  const height = (props.sizes[beside] ?? DEFAULT_LAYOUT.defaultSize).height
+  return { beside, after, changed: order.some((k, i) => k !== siblings[i]), mark: { x, y: row.y - height / 2, height } }
+})
+
+const gestures = useCanvasGestures(frame, props.cam, () => emit('backgroundDown'), {
+  movable: (id) => siblingsOf(id).length > 1,
+  move(id, at) {
+    const p = toWorld(at)
+    const centre = props.positions[id]!
+    const grab = moving.value?.grab ?? { x: centre.x - p.x, y: centre.y - p.y }
+    moving.value = { id, at: { x: p.x + grab.x, y: p.y + grab.y }, grab }
+  },
+  drop(id) {
+    const s = slot.value
+    moving.value = null
+    if (s?.changed) emit('reorder', id, s.beside, s.after)
+  },
+  cancel: () => (moving.value = null),
+})
 const dragging = gestures.dragging
 
 let observer: ResizeObserver | undefined
@@ -197,8 +246,9 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
       <template v-for="n in board.notes" :key="n.id">
         <NoteCard
           v-if="positions[n.id]"
+          :class="{ moving: moving?.id === n.id }"
           :note="n"
-          :at="positions[n.id]!"
+          :at="moving?.id === n.id ? moving.at : positions[n.id]!"
           :size="sizes[n.id] ?? DEFAULT_LAYOUT.defaultSize"
           :root="roots.has(n.id)"
           :fresh="fresh.has(n.id)"
@@ -209,6 +259,11 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
           @back-to-bar="emit('backToBar')"
         />
       </template>
+      <div
+        v-if="slot?.changed"
+        class="drop-mark"
+        :style="{ left: `${slot.mark.x}px`, top: `${slot.mark.y}px`, height: `${slot.mark.height}px` }"
+      />
     </div>
   </div>
 </template>
@@ -224,6 +279,21 @@ function onLabelKey(e: KeyboardEvent, id: RelationId) {
 }
 .frame.dragging {
   cursor: grabbing;
+}
+.moving {
+  z-index: 2;
+  opacity: 0.85;
+  cursor: grabbing;
+  filter: drop-shadow(0 6px 14px rgb(0 0 0 / 0.18));
+}
+.drop-mark {
+  position: absolute;
+  z-index: 3;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
 }
 .world {
   position: absolute;

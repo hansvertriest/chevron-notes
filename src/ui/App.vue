@@ -369,6 +369,7 @@ onBeforeUnmount(() => {
       :positions="shown"
       :sizes="sizes"
       :roots="layout.roots"
+      :children="layout.children"
       :ghosts="ghosts"
       :cross-edges="crossEdges"
       :inbox="inbox ? { box: inbox.box, count: loose.size, title: isInbox(board) ? 'Unsorted' : 'Inbox' } : null"
@@ -381,6 +382,7 @@ onBeforeUnmount(() => {
       @open-note="openNote"
       @open-relation="openRelation"
       @open-ghost="openGhost"
+      @reorder="store.reorderNote"
       @back-to-bar="focusBar"
       @background-down="closeEditor"
     />
