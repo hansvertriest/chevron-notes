@@ -185,8 +185,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
 
   /**
    * Makes sure the Inbox board exists, loads the board list and opens
-   * `preferredId` when it exists, else the most recent topic board, else
-   * the Inbox.
+   * `preferredId` when it exists, else the Inbox, which is the home page.
    */
   async function load(preferredId?: BoardId | null) {
     loadState.value = 'loading'
@@ -197,7 +196,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
       inboxCount.value = inbox.notes.length
       boards.value = await repo.list()
       if (!boards.value.some((s) => s.id === INBOX_ID)) boards.value = [...boards.value, { id: INBOX_ID, name: inbox.name, updatedAt: ctx.now() }]
-      const id = boards.value.find((s) => s.id === preferredId)?.id ?? latestTopic()
+      const id = boards.value.find((s) => s.id === preferredId)?.id ?? INBOX_ID
       if (id === INBOX_ID) show(inbox, true)
       else await loadAndShow(id)
       void loadLinkedBoards()
