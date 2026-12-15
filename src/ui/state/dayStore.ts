@@ -13,6 +13,7 @@ import {
   localDate,
   minuteOfDay,
   moveBlock,
+  moveRefs,
   nextFreeSlot,
   nextItem,
   planBlock,
@@ -35,6 +36,7 @@ import {
   type Context,
   type DayPlan,
   type LocalDate,
+  type NoteId,
   type NoteState,
   type PlanItem,
   type TodoRef,
@@ -763,6 +765,11 @@ export function createDayStore(
     stop,
     finish,
     reopen,
+    /** Today's todos follow their notes to another board. */
+    notesMoved(from: BoardId, to: BoardId, moved: ReadonlyMap<NoteId, NoteId>) {
+      run((p) => moveRefs(p, from, to, moved))
+      void refresh()
+    },
     startNext,
     doneAndNext,
     findTodo,

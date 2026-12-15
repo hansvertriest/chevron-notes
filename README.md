@@ -231,6 +231,7 @@ tap it to go there. A dotted line is a cross-board link.
 *Move to…* works on any note, or on its whole graph (every note it is connected to on this board). Relations inside a moved graph stay relations. Relations to notes that stay behind don't get lost: they become
 cross-board links to the notes they pointed to, and its cross-board links go
 with it. A link that ends up within one board becomes a normal relation again.
+A todo on today's plan follows its note to the other board.
 
 Cross-board links are stored in their own file next to the boards,
 `data/boards/cross-board.links.json`.

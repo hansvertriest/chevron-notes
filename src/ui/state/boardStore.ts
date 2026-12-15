@@ -78,6 +78,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
   let loading: { id: BoardId; done: Promise<void> } | null = null
   /** What a load waits for first: writes to that board made elsewhere (`todoActions`). */
   let beforeLoad: (id: BoardId) => Promise<unknown> = () => Promise.resolve()
+  let afterMove: (from: BoardId, to: BoardId, moved: ReadonlyMap<NoteId, NoteId>) => void = () => undefined
 
   /** Notes that exist here but not in the last saved board. */
   const unsavedNoteIds = computed(() => {
@@ -297,6 +298,7 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     touchSummary(r.target)
     await setLinks(r.links)
     change(r.source)
+    afterMove(r.source.id, r.target.id, r.moved)
     return r.linked
   }
 
@@ -412,6 +414,10 @@ export function createBoardStore(repo: BoardRepository, ctx: Context = systemCon
     /** Makes every load of a board wait for `gate(id)` first. */
     holdLoads(gate: (id: BoardId) => Promise<unknown>) {
       beforeLoad = gate
+    },
+    /** Calls `f` after notes moved to another board, with where each one went. */
+    onMove(f: typeof afterMove) {
+      afterMove = f
     },
     /** Resolves when no save is running. */
     whenSaved: () => saving ?? Promise.resolve(),

@@ -208,6 +208,16 @@ export function addItem(plan: DayPlan, ref: TodoRef, text: string, ctx: Context)
   return { ...plan, items: [...plan.items, newItem(ref, text, ctx)] }
 }
 
+/** Follows todos whose notes moved to another board: `moved` maps each old note id to the new one. */
+export function moveRefs(plan: DayPlan, from: BoardId, to: BoardId, moved: ReadonlyMap<NoteId, NoteId>): DayPlan {
+  const follows = (i: PlanItem) => i.ref.boardId === from && moved.has(i.ref.noteId)
+  if (!plan.items.some(follows)) return plan
+  return {
+    ...plan,
+    items: plan.items.map((i) => (follows(i) ? { ...i, ref: { boardId: to, noteId: moved.get(i.ref.noteId)! } } : i)),
+  }
+}
+
 /** Keeps the text snapshot in step with the note. */
 export function refreshText(plan: DayPlan, ref: TodoRef, text: string): DayPlan {
   const item = itemByRef(plan, ref)
